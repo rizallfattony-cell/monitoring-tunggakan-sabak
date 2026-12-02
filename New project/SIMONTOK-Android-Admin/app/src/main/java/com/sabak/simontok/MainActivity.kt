@@ -15,11 +15,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,9 +43,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Person
@@ -79,9 +82,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -379,7 +385,7 @@ private fun SimontokApp(
     LaunchedEffect(session?.accessToken) {
         val current = session
         if (current == null || current.accessToken.isBlank()) {
-            screenState = ScreenState.Login
+            screenState = ScreenState.Login()
         } else if (AppMemoryCache.home?.accessToken == current.accessToken && screenState is ScreenState.Home) {
             return@LaunchedEffect
         } else {
@@ -413,7 +419,7 @@ private fun SimontokApp(
                                 sessionEpoch.incrementAndGet()
                                 sessionStore.clear()
                                 session = null
-                                screenState = ScreenState.LoginWithError(error.message ?: "Sesi login habis. Silakan login ulang.")
+                                screenState = ScreenState.Login(error = error.message ?: "Sesi login habis. Silakan login ulang.")
                             } else {
                                 val fallback = CachedHome(
                                     accessToken = authenticatedSession.accessToken,
@@ -519,32 +525,38 @@ private fun SimontokApp(
         }
     }
 
+    val loginScope = rememberCoroutineScope()
+
+    fun submitLogin(username: String, password: String) {
+        if (username.isBlank() || password.isBlank()) {
+            screenState = ScreenState.Login(error = "Masukkan username dan password.")
+            return
+        }
+        screenState = ScreenState.Login(feedback = LoginFeedback.Loading)
+        api.login(username, password) { result ->
+            result.onSuccess { newSession ->
+                screenState = ScreenState.Login(feedback = LoginFeedback.Success)
+                loginScope.launch {
+                    delay(650L)
+                    screenState = ScreenState.Loading
+                    delay(900L)
+                    sessionEpoch.incrementAndGet()
+                    sessionStore.save(newSession)
+                    session = newSession
+                }
+            }.onFailure {
+                screenState = ScreenState.Login(error = it.message ?: "Login gagal. Silakan coba lagi.")
+            }
+        }
+    }
+
     when (val currentState = screenState) {
         ScreenState.Loading -> EnergyLoadingScreen(checkingVersion = false)
-        ScreenState.Login -> LoginScreen(error = null, onLogin = { username, password ->
-            screenState = ScreenState.Loading
-            api.login(username, password) { result ->
-                result.onSuccess { newSession ->
-                    sessionEpoch.incrementAndGet()
-                    sessionStore.save(newSession)
-                    session = newSession
-                }.onFailure {
-                    screenState = ScreenState.LoginWithError(it.message ?: "Login gagal.")
-                }
-            }
-        })
-        is ScreenState.LoginWithError -> LoginScreen(error = currentState.message, onLogin = { username, password ->
-            screenState = ScreenState.Loading
-            api.login(username, password) { result ->
-                result.onSuccess { newSession ->
-                    sessionEpoch.incrementAndGet()
-                    sessionStore.save(newSession)
-                    session = newSession
-                }.onFailure {
-                    screenState = ScreenState.LoginWithError(it.message ?: "Login gagal.")
-                }
-            }
-        })
+        is ScreenState.Login -> LoginScreen(
+            error = currentState.error,
+            feedback = currentState.feedback,
+            onLogin = ::submitLogin
+        )
         is ScreenState.Home -> PremiumBillingGate(
             username = currentState.username,
             accessToken = session?.accessToken.orEmpty(),
@@ -557,7 +569,7 @@ private fun SimontokApp(
                 AppMemoryCache.home = null
                 dataNotice = DataUpdateNotice.None
                 session = null
-                screenState = ScreenState.Login
+                screenState = ScreenState.Login()
             }
         ) {
           HomeScreen(
@@ -594,7 +606,7 @@ private fun SimontokApp(
                 AppMemoryCache.home = null
                 dataNotice = DataUpdateNotice.None
                 session = null
-                screenState = ScreenState.Login
+                screenState = ScreenState.Login()
             }
           )
         }
@@ -786,10 +798,30 @@ private fun loadLoginCacheWithRetry(
 }
 
 @Composable
-private fun LoginScreen(error: String?, onLogin: (String, String) -> Unit) {
+private fun LoginScreen(
+    error: String?,
+    feedback: LoginFeedback,
+    onLogin: (String, String) -> Unit
+) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var errorDismissed by remember(error) { mutableStateOf(false) }
+    val shakeOffset = remember { Animatable(0f) }
+    val haptic = LocalHapticFeedback.current
+    val locked = feedback != LoginFeedback.Idle
+    val visibleError = error?.takeUnless { errorDismissed || it.isBlank() }
+
+    LaunchedEffect(error) {
+        if (!error.isNullOrBlank()) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            repeat(3) {
+                shakeOffset.animateTo(18f, tween(45))
+                shakeOffset.animateTo(-18f, tween(45))
+            }
+            shakeOffset.animateTo(0f, tween(60))
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -805,7 +837,7 @@ private fun LoginScreen(error: String?, onLogin: (String, String) -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().graphicsLayer { translationX = shakeOffset.value },
                 shape = RoundedCornerShape(28.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
@@ -828,9 +860,14 @@ private fun LoginScreen(error: String?, onLogin: (String, String) -> Unit) {
                     Spacer(Modifier.height(26.dp))
                     OutlinedTextField(
                         value = username,
-                        onValueChange = { username = it.uppercase() },
+                        onValueChange = {
+                            username = it.uppercase()
+                            errorDismissed = true
+                        },
                         placeholder = { Text("Username") },
                         leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null, tint = DeepTeal) },
+                        enabled = !locked,
+                        isError = visibleError != null,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         shape = RoundedCornerShape(10.dp),
@@ -842,7 +879,10 @@ private fun LoginScreen(error: String?, onLogin: (String, String) -> Unit) {
                     Spacer(Modifier.height(16.dp))
                     OutlinedTextField(
                         value = password,
-                        onValueChange = { password = it },
+                        onValueChange = {
+                            password = it
+                            errorDismissed = true
+                        },
                         placeholder = { Text("Password") },
                         leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = DeepTeal) },
                         trailingIcon = {
@@ -854,6 +894,8 @@ private fun LoginScreen(error: String?, onLogin: (String, String) -> Unit) {
                                 )
                             }
                         },
+                        enabled = !locked,
+                        isError = visibleError != null,
                         singleLine = true,
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         shape = RoundedCornerShape(10.dp),
@@ -862,9 +904,17 @@ private fun LoginScreen(error: String?, onLogin: (String, String) -> Unit) {
                             .fillMaxWidth()
                             .height(64.dp)
                     )
-                    if (!error.isNullOrBlank()) {
+                    if (visibleError != null) {
                         Spacer(Modifier.height(10.dp))
-                        Text(error, color = Color(0xFFC1121F), fontSize = 13.sp)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFFFFECEF), RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0xFFF3B8C0), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text(visibleError, color = Color(0xFFC1121F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
                     Box(
@@ -872,13 +922,37 @@ private fun LoginScreen(error: String?, onLogin: (String, String) -> Unit) {
                             .fillMaxWidth()
                             .height(60.dp)
                             .background(
-                                Brush.horizontalGradient(listOf(BrightTeal, DeepTeal)),
+                                if (feedback == LoginFeedback.Success) {
+                                    Brush.horizontalGradient(listOf(Color(0xFF20A56B), Color(0xFF087A4B)))
+                                } else {
+                                    Brush.horizontalGradient(listOf(BrightTeal, DeepTeal))
+                                },
                                 RoundedCornerShape(12.dp)
                             )
-                            .clickable { onLogin(username.trim(), password) },
+                            .clickable(enabled = !locked) { onLogin(username.trim(), password) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("LOGIN", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        when (feedback) {
+                            LoginFeedback.Loading -> Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                                Text("MEMERIKSA...", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                            LoginFeedback.Success -> Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+                                Text("LOGIN BERHASIL", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                            LoginFeedback.Idle -> Text("LOGIN", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
                     Text("Built BY Rizal Fatoni", color = TextMuted, fontSize = 12.sp)
@@ -985,13 +1059,25 @@ private fun HomeScreen(
     val adminNotificationStore = remember(context) { AdminPremiumNotificationStore(context) }
     var listSearchQuery by remember { mutableStateOf("") }
     val allSortedRows = remember(rows) { sortCustomerRows(rows) }
-    val sortedRows = remember(allSortedRows, listSearchQuery) {
+    val kolokOptions = remember(allSortedRows) {
+        allSortedRows.map { it.kolok.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.uppercase(Locale.US) }
+            .sortedBy { it.uppercase(Locale.US) }
+    }
+    var selectedKolok by remember { mutableStateOf<String?>(null) }
+    val selectedKolokRows = remember(allSortedRows, selectedKolok) {
+        selectedKolok?.let { selected ->
+            allSortedRows.filter { it.kolok.equals(selected, ignoreCase = true) }
+        } ?: allSortedRows
+    }
+    val sortedRows = remember(selectedKolokRows, listSearchQuery) {
         val query = listSearchQuery.trim()
         val idpelQuery = normalizeIdpel(query)
         if (query.isBlank()) {
-            allSortedRows
+            selectedKolokRows
         } else {
-            allSortedRows.filter {
+            selectedKolokRows.filter {
                 (idpelQuery.isNotBlank() && it.idpel.contains(idpelQuery)) ||
                     it.nama.contains(query, ignoreCase = true)
             }
@@ -1028,13 +1114,12 @@ private fun HomeScreen(
     var showAdminPremium by remember { mutableStateOf(false) }
     var adminPremiumRequests by remember { mutableStateOf<List<PremiumAdminRequest>>(emptyList()) }
     var adminPremiumBusyId by remember { mutableStateOf<String?>(null) }
-    val collapsedKolok = remember(sortedRows) { mutableStateMapOf<String, Boolean>() }
-    val grouped = remember(sortedRows, collapsedKolok.toMap()) { groupedDisplayRows(sortedRows, collapsedKolok) }
     val savedScroll = remember(username) { customerScrollStore.read(username) }
     val customerListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = savedScroll.index.coerceIn(0, (grouped.size - 1).coerceAtLeast(0)),
+        initialFirstVisibleItemIndex = savedScroll.index.coerceIn(0, (sortedRows.size - 1).coerceAtLeast(0)),
         initialFirstVisibleItemScrollOffset = savedScroll.offset
     )
+    val customerListScope = rememberCoroutineScope()
     val deviceId = remember { deviceStore.deviceId() }
     var lastNotifiedVersion by remember(accessToken) { mutableStateOf(dataVersion.orEmpty()) }
 
@@ -1064,12 +1149,17 @@ private fun HomeScreen(
         ReceiptHistorySync.schedule(context)
     }
 
-    LaunchedEffect(customerListState, username, listSearchQuery) {
+    LaunchedEffect(kolokOptions, selectedKolok) {
+        val selected = selectedKolok ?: return@LaunchedEffect
+        if (kolokOptions.none { it.equals(selected, ignoreCase = true) }) selectedKolok = null
+    }
+
+    LaunchedEffect(customerListState, username, listSearchQuery, selectedKolok) {
         var lastIndex = customerListState.firstVisibleItemIndex
         var lastOffset = customerListState.firstVisibleItemScrollOffset
         while (true) {
             delay(500)
-            if (listSearchQuery.isNotBlank()) continue
+            if (listSearchQuery.isNotBlank() || selectedKolok != null) continue
             val index = customerListState.firstVisibleItemIndex
             val offset = customerListState.firstVisibleItemScrollOffset
             if (index != lastIndex || offset != lastOffset) {
@@ -1217,6 +1307,14 @@ private fun HomeScreen(
             )
             SyncProgressBanner(syncState)
             DataUpdateBanner(dataNotice = dataNotice, syncState = syncState, onRefresh = onRefresh)
+            KolokFilterBar(
+                options = kolokOptions,
+                selectedKolok = selectedKolok,
+                onSelect = { kolok ->
+                    selectedKolok = kolok
+                    customerListScope.launch { customerListState.scrollToItem(0) }
+                }
+            )
             PremiumWarningBar(
                 premiumStatus = premiumStatus,
                 onOpen = { showMoreMenu = true }
@@ -1237,36 +1335,28 @@ private fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(
-                        items = grouped,
-                        key = { it.key },
-                        contentType = { if (it is DisplayRow.GroupHeader) "header" else "customer" }
-                    ) { item ->
-                        when (item) {
-                            is DisplayRow.GroupHeader -> KolokHeader(
-                                header = item,
-                                collapsed = collapsedKolok[item.kolok] == true,
-                                onToggle = { collapsedKolok[item.kolok] = !(collapsedKolok[item.kolok] == true) }
-                            )
-                            is DisplayRow.CustomerItem -> {
-                                val mark = marks[item.row.idpel] ?: CustomerMark()
-                                CustomerCard(
-                                    row = item.row,
-                                    mark = mark,
-                                    onColorChange = {
-                                        val next = mark.copy(colorIndex = (mark.colorIndex + 1) % MarkColors.size)
-                                        marks[item.row.idpel] = next
-                                        markStore.save(item.row.idpel, next)
-                                    },
-                                    onPrint = { openReceiptPreview(item.row) }
-                                )
-                            }
-                        }
+                        items = sortedRows,
+                        key = { "idpel-${it.idpel}" },
+                        contentType = { "customer" }
+                    ) { row ->
+                        val mark = marks[row.idpel] ?: CustomerMark()
+                        CustomerCard(
+                            row = row,
+                            mark = mark,
+                            onColorChange = {
+                                val next = mark.copy(colorIndex = (mark.colorIndex + 1) % MarkColors.size)
+                                marks[row.idpel] = next
+                                markStore.save(row.idpel, next)
+                            },
+                            onPrint = { openReceiptPreview(row) }
+                        )
                     }
                     item { Spacer(Modifier.height(10.dp)) }
                 }
             }
             BottomNavigationBar(
                 onHome = { },
+                onReceiptHistory = { showReceiptHistory = true },
                 onStruk = { showPrintList = true },
                 onMenu = { showMoreMenu = true }
             )
@@ -1287,10 +1377,6 @@ private fun HomeScreen(
             onExportExcel = {
                 showMoreMenu = false
                 showExportExcel = true
-            },
-            onReceiptHistory = {
-                showMoreMenu = false
-                showReceiptHistory = true
             },
             onPrinter = {
                 showMoreMenu = false
@@ -1678,6 +1764,7 @@ private fun PremiumWarningBar(premiumStatus: PremiumStatus, onOpen: () -> Unit) 
 @Composable
 private fun BottomNavigationBar(
     onHome: () -> Unit,
+    onReceiptHistory: () -> Unit,
     onStruk: () -> Unit,
     onMenu: () -> Unit
 ) {
@@ -1686,12 +1773,15 @@ private fun BottomNavigationBar(
             .fillMaxWidth()
             .background(Color.White)
             .border(1.dp, Line)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BottomNavItem("Home", selected = true, onClick = onHome, modifier = Modifier.weight(1f)) {
             Icon(Icons.Outlined.Groups, contentDescription = null, tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
+        }
+        BottomNavItem("Riwayat Cetak", selected = false, onClick = onReceiptHistory, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.History, contentDescription = "Riwayat Cetak", tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
         }
         BottomNavItem("All Pelanggan", selected = false, onClick = onStruk, modifier = Modifier.weight(1f)) {
             Icon(Icons.Outlined.ReceiptLong, contentDescription = null, tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
@@ -1719,7 +1809,14 @@ private fun BottomNavItem(
         verticalArrangement = Arrangement.Center
     ) {
         icon(selected)
-        Text(label, color = if (selected) BrightTeal else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(
+            label,
+            color = if (selected) BrightTeal else TextMuted,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1732,7 +1829,6 @@ private fun MoreMenuDialog(
     onDismiss: () -> Unit,
     onAdminPremium: () -> Unit,
     onExportExcel: () -> Unit,
-    onReceiptHistory: () -> Unit,
     onPrinter: () -> Unit,
     onSettings: () -> Unit,
     onUpgrade: () -> Unit,
@@ -1751,9 +1847,6 @@ private fun MoreMenuDialog(
                 Text("Fitur tambahan aplikasi", color = TextMuted, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
                 Text("DATA & TOOLS", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                MoreMenuItem("Riwayat Cetak", "Struk asli dan cetak ulang", onClick = onReceiptHistory) {
-                    Icon(Icons.Outlined.ReceiptLong, contentDescription = null, tint = BrightTeal, modifier = Modifier.size(20.dp))
-                }
                 MoreMenuItem("Export Excel", "Download data berdasarkan KOLOK", onClick = onExportExcel) {
                     Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = BrightTeal, modifier = Modifier.size(20.dp))
                 }
@@ -2055,42 +2148,54 @@ private fun SummaryCard(title: String, value: String, icon: SummaryIcon, modifie
 }
 
 @Composable
-private fun KolokHeader(header: DisplayRow.GroupHeader, collapsed: Boolean, onToggle: () -> Unit) {
-    Card(
+private fun KolokFilterBar(
+    options: List<String>,
+    selectedKolok: String?,
+    onSelect: (String?) -> Unit
+) {
+    if (options.isEmpty()) return
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clickable { onToggle() },
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF6FB)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            .background(Color.White)
+            .border(width = 1.dp, color = Line)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Text("KOLOK", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Black)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("KOLOK", fontSize = 11.sp, color = BrightTeal, fontWeight = FontWeight.Bold)
-                Text(header.kolok.ifBlank { "-" }, fontSize = 17.sp, color = TextMain, fontWeight = FontWeight.Black)
-            }
-            Box(Modifier.width(1.dp).height(36.dp).background(Line))
-            Column(horizontalAlignment = Alignment.End) {
-                Text("${header.count} pelanggan", fontSize = 12.sp, color = TextMuted)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatRupiah(header.total), fontSize = 16.sp, color = BrightTeal, fontWeight = FontWeight.Black)
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        if (collapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
-                        contentDescription = if (collapsed) "Buka KOLOK" else "Tutup KOLOK",
-                        tint = BrightTeal,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            KolokFilterChip(label = "All", selected = selectedKolok == null) { onSelect(null) }
+            options.forEach { kolok ->
+                KolokFilterChip(
+                    label = kolok.trim().lastOrNull()?.uppercaseChar()?.toString() ?: "-",
+                    selected = selectedKolok?.equals(kolok, ignoreCase = true) == true
+                ) { onSelect(kolok) }
             }
         }
+    }
+}
+
+@Composable
+private fun KolokFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(32.dp)
+            .background(if (selected) DeepTeal else Color.White, RoundedCornerShape(8.dp))
+            .border(1.dp, if (selected) DeepTeal else Line, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.White else TextMain,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Black
+        )
     }
 }
 
@@ -2928,22 +3033,6 @@ private fun sortCustomerRows(rows: List<CustomerDebt>): List<CustomerDebt> {
     }
 }
 
-private fun groupedDisplayRows(rows: List<CustomerDebt>, collapsedKolok: Map<String, Boolean>): List<DisplayRow> {
-    return rows.groupBy { it.kolok }
-        .toSortedMap(compareBy { it.uppercase() })
-        .flatMap { (kolok, groupRows) ->
-            val sorted = sortCustomerRows(groupRows)
-            val header = listOf<DisplayRow>(
-                DisplayRow.GroupHeader(
-                    kolok = kolok,
-                    count = sorted.size,
-                    total = sorted.sumOf { it.rptag }
-                )
-            )
-            if (collapsedKolok[kolok] == true) header else header + sorted.map { DisplayRow.CustomerItem(it) }
-        }
-}
-
 private fun usernameToName(username: String): String {
     return username.substringAfter('.', username).replace('.', ' ').uppercase()
 }
@@ -2993,14 +3082,13 @@ private fun displayNameForUsername(username: String, dataName: String?): String 
 
 private enum class SummaryIcon { People, Bill }
 
-private sealed class DisplayRow(val key: String) {
-    data class GroupHeader(val kolok: String, val count: Int, val total: Double) : DisplayRow("kolok-$kolok")
-    data class CustomerItem(val row: CustomerDebt) : DisplayRow("idpel-${row.idpel}")
-}
+private enum class LoginFeedback { Idle, Loading, Success }
 
 private sealed class ScreenState {
     data object Loading : ScreenState()
-    data object Login : ScreenState()
-    data class LoginWithError(val message: String) : ScreenState()
+    data class Login(
+        val feedback: LoginFeedback = LoginFeedback.Idle,
+        val error: String? = null
+    ) : ScreenState()
     data class Home(val username: String, val rows: List<CustomerDebt>) : ScreenState()
 }
