@@ -42,10 +42,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.ListAlt
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Person
@@ -72,7 +74,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -390,9 +391,13 @@ private fun SimontokApp(
             return@LaunchedEffect
         } else {
             val authenticatedSession = requireNotNull(current)
-            val offline = offlineDataStore.read(authenticatedSession.username)
+            val offline = withContext(Dispatchers.IO) {
+                offlineDataStore.read(authenticatedSession.username)
+            }
             if (offline != null) {
-                val rows = sortCustomerRows(offline.ownRows)
+                val rows = withContext(Dispatchers.Default) {
+                    sortCustomerRows(offline.ownRows)
+                }
                 AppMemoryCache.home = CachedHome(authenticatedSession.accessToken, authenticatedSession.username, rows, offline.allRows, offline.meters, offline.dataVersion, offline.fullSyncComplete)
                 screenState = ScreenState.Home(username = authenticatedSession.username, rows = rows)
             } else {
@@ -589,7 +594,6 @@ private fun SimontokApp(
             syncState = syncState,
             dataVersion = AppMemoryCache.home?.dataVersion,
             dataNotice = dataNotice,
-            onDataNoticeChange = { dataNotice = it },
             onRefresh = {
                 refreshDebtData(session)
             },
@@ -661,11 +665,6 @@ private fun showPremiumAdminNotification(context: Context, request: PremiumAdmin
 
 private fun formatDataVersionTime(value: String): String {
     val date = parseDataVersionDate(value) ?: return value
-    return SimpleDateFormat("dd MMM yyyy HH:mm", Locale("id", "ID")).format(date)
-}
-
-private fun formatUpdateBannerTime(value: String?): String {
-    val date = value?.let { parseDataVersionDate(it) } ?: Date()
     return SimpleDateFormat("dd MMM yyyy HH:mm", Locale("id", "ID")).format(date)
 }
 
@@ -1050,7 +1049,6 @@ private fun HomeScreen(
     syncState: SyncState,
     dataVersion: String?,
     dataNotice: DataUpdateNotice,
-    onDataNoticeChange: (DataUpdateNotice) -> Unit,
     onRefresh: () -> Unit,
     onUpdateAvailable: (String) -> Unit,
     onLogout: () -> Unit
@@ -1058,18 +1056,35 @@ private fun HomeScreen(
     val context = LocalContext.current
     val adminNotificationStore = remember(context) { AdminPremiumNotificationStore(context) }
     var listSearchQuery by remember { mutableStateOf("") }
-    val allSortedRows = remember(rows) { sortCustomerRows(rows) }
-    val kolokOptions = remember(allSortedRows) {
-        allSortedRows.map { it.kolok.trim() }
+    // Every cache loader sorts before publishing rows; avoid sorting thousands of entries again on the UI thread.
+    val allSortedRows = rows
+    val coordinatorMode = isSuperUser(username)
+    var coordinatorPage by remember(username) { mutableStateOf(CoordinatorPage.Summary) }
+    var selectedPetugas by remember(username) { mutableStateOf<String?>(null) }
+    val petugasOptions = remember(allSortedRows) {
+        allSortedRows.map { it.petugas.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.uppercase(Locale.US) }
+            .sortedBy { it.uppercase(Locale.US) }
+    }
+    val petugasRows = remember(allSortedRows, selectedPetugas, coordinatorMode) {
+        if (!coordinatorMode || selectedPetugas == null) {
+            allSortedRows
+        } else {
+            allSortedRows.filter { it.petugas.equals(selectedPetugas, ignoreCase = true) }
+        }
+    }
+    val kolokOptions = remember(petugasRows) {
+        petugasRows.map { it.kolok.trim() }
             .filter { it.isNotBlank() }
             .distinctBy { it.uppercase(Locale.US) }
             .sortedBy { it.uppercase(Locale.US) }
     }
     var selectedKolok by remember { mutableStateOf<String?>(null) }
-    val selectedKolokRows = remember(allSortedRows, selectedKolok) {
+    val selectedKolokRows = remember(petugasRows, selectedKolok) {
         selectedKolok?.let { selected ->
-            allSortedRows.filter { it.kolok.equals(selected, ignoreCase = true) }
-        } ?: allSortedRows
+            petugasRows.filter { it.kolok.equals(selected, ignoreCase = true) }
+        } ?: petugasRows
     }
     val sortedRows = remember(selectedKolokRows, listSearchQuery) {
         val query = listSearchQuery.trim()
@@ -1083,12 +1098,11 @@ private fun HomeScreen(
             }
         }
     }
-    val total = allSortedRows.sumOf { it.rptag }
-    val petugasName = displayNameForUsername(username, allSortedRows.firstOrNull()?.petugas)
-    val marks = remember(allSortedRows) {
-        mutableStateMapOf<String, CustomerMark>().also { map ->
-            allSortedRows.forEach { row -> map[row.idpel] = markStore.read(row.idpel) }
-        }
+    val total = petugasRows.sumOf { it.rptag }
+    val petugasName = if (coordinatorMode) {
+        selectedPetugas?.ifBlank { null } ?: "SEMUA PETUGAS"
+    } else {
+        displayNameForUsername(username, allSortedRows.firstOrNull()?.petugas)
     }
     var receiptSettings by remember { mutableStateOf(receiptSettingsStore.read()) }
     var showSettings by remember { mutableStateOf(false) }
@@ -1154,12 +1168,12 @@ private fun HomeScreen(
         if (kolokOptions.none { it.equals(selected, ignoreCase = true) }) selectedKolok = null
     }
 
-    LaunchedEffect(customerListState, username, listSearchQuery, selectedKolok) {
+    LaunchedEffect(customerListState, username, listSearchQuery, selectedKolok, selectedPetugas) {
         var lastIndex = customerListState.firstVisibleItemIndex
         var lastOffset = customerListState.firstVisibleItemScrollOffset
         while (true) {
             delay(500)
-            if (listSearchQuery.isNotBlank() || selectedKolok != null) continue
+            if (listSearchQuery.isNotBlank() || selectedKolok != null || selectedPetugas != null) continue
             val index = customerListState.firstVisibleItemIndex
             val offset = customerListState.firstVisibleItemScrollOffset
             if (index != lastIndex || offset != lastOffset) {
@@ -1296,70 +1310,184 @@ private fun HomeScreen(
         }
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = AppBg) {
-        Column(Modifier.fillMaxSize()) {
-            HeaderPanel(
-                petugasName = petugasName,
-                count = allSortedRows.size,
-                total = total,
-                searchQuery = listSearchQuery,
-                onSearchQueryChange = { listSearchQuery = it },
-            )
-            SyncProgressBanner(syncState)
-            DataUpdateBanner(dataNotice = dataNotice, syncState = syncState, onRefresh = onRefresh)
-            KolokFilterBar(
-                options = kolokOptions,
-                selectedKolok = selectedKolok,
-                onSelect = { kolok ->
-                    selectedKolok = kolok
-                    customerListScope.launch { customerListState.scrollToItem(0) }
-                }
-            )
-            PremiumWarningBar(
-                premiumStatus = premiumStatus,
-                onOpen = { showMoreMenu = true }
-            )
-
-            if (allSortedRows.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Belum ada data tunggakan.", color = TextMuted)
-                }
-            } else if (sortedRows.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("IDPEL tidak ditemukan di list.", color = TextMuted)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    state = customerListState,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(
-                        items = sortedRows,
-                        key = { "idpel-${it.idpel}" },
-                        contentType = { "customer" }
-                    ) { row ->
-                        val mark = marks[row.idpel] ?: CustomerMark()
-                        CustomerCard(
-                            row = row,
-                            mark = mark,
-                            onColorChange = {
-                                val next = mark.copy(colorIndex = (mark.colorIndex + 1) % MarkColors.size)
-                                marks[row.idpel] = next
-                                markStore.save(row.idpel, next)
-                            },
-                            onPrint = { openReceiptPreview(row) }
-                        )
-                    }
-                    item { Spacer(Modifier.height(10.dp)) }
+    if (showReceiptHistory) {
+        Surface(modifier = Modifier.fillMaxSize(), color = AppBg) {
+            Column(Modifier.fillMaxSize()) {
+                ReceiptHistoryScreen(
+                    context = context,
+                    username = username,
+                    printer = printer,
+                    printerAddress = receiptSettings.printerAddress,
+                    modifier = Modifier.weight(1f),
+                    onBack = { showReceiptHistory = false }
+                )
+                if (coordinatorMode) {
+                    CoordinatorBottomNavigation(
+                        selected = CoordinatorPage.Print,
+                        onSummary = {
+                            showReceiptHistory = false
+                            coordinatorPage = CoordinatorPage.Summary
+                        },
+                        onDebts = {
+                            showReceiptHistory = false
+                            coordinatorPage = CoordinatorPage.Debts
+                        },
+                        onPrint = { showReceiptHistory = false },
+                        onMenu = {
+                            showReceiptHistory = false
+                            showMoreMenu = true
+                        }
+                    )
+                } else {
+                    BottomNavigationBar(
+                        selected = BottomNavSelection.ReceiptHistory,
+                        onHome = { showReceiptHistory = false },
+                        onReceiptHistory = { },
+                        onStruk = {
+                            showReceiptHistory = false
+                            showPrintList = true
+                        },
+                        onMenu = {
+                            showReceiptHistory = false
+                            showMoreMenu = true
+                        }
+                    )
                 }
             }
-            BottomNavigationBar(
-                onHome = { },
-                onReceiptHistory = { showReceiptHistory = true },
-                onStruk = { showPrintList = true },
-                onMenu = { showMoreMenu = true }
-            )
+        }
+        return
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = AppBg) {
+        Column(Modifier.fillMaxSize()) {
+            when {
+                coordinatorMode && coordinatorPage == CoordinatorPage.Summary -> {
+                    CoordinatorSummaryScreen(
+                        rows = allSortedRows,
+                        dataUpdated = dataNotice !is DataUpdateNotice.UpdateAvailable && syncState !is SyncState.Running,
+                        syncState = syncState,
+                        onRefresh = onRefresh,
+                        onSelectPetugas = { petugas ->
+                            selectedPetugas = petugas
+                            selectedKolok = null
+                            listSearchQuery = ""
+                            coordinatorPage = CoordinatorPage.Debts
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                coordinatorMode && coordinatorPage == CoordinatorPage.Print -> {
+                    CoordinatorPrintScreen(
+                        modifier = Modifier.weight(1f),
+                        onHistory = { showReceiptHistory = true },
+                        onPrint = { receiptPreview = it },
+                        onSearchIdpel = { idpel, onResult ->
+                            searchReceiptByIdpel(
+                                idpel = idpel,
+                                accessToken = accessToken,
+                                api = api,
+                                settings = receiptSettings,
+                                onResult = onResult
+                            )
+                        }
+                    )
+                }
+
+                else -> {
+                    HeaderPanel(
+                        petugasName = petugasName,
+                        count = petugasRows.size,
+                        total = total,
+                        searchQuery = listSearchQuery,
+                        onSearchQueryChange = { listSearchQuery = it },
+                        dataUpdated = dataNotice !is DataUpdateNotice.UpdateAvailable && syncState !is SyncState.Running,
+                        onStatusClick = onRefresh
+                    )
+                    SyncProgressBanner(syncState)
+                    if (coordinatorMode) {
+                        PetugasFilterBar(
+                            options = petugasOptions,
+                            selectedPetugas = selectedPetugas,
+                            onSelect = { petugas ->
+                                selectedPetugas = petugas
+                                selectedKolok = null
+                                listSearchQuery = ""
+                                customerListScope.launch { customerListState.scrollToItem(0) }
+                            }
+                        )
+                    }
+                    KolokFilterBar(
+                        options = kolokOptions,
+                        selectedKolok = selectedKolok,
+                        onSelect = { kolok ->
+                            selectedKolok = kolok
+                            customerListScope.launch { customerListState.scrollToItem(0) }
+                        }
+                    )
+                    KolokSummaryHeader(
+                        selectedKolok = selectedKolok,
+                        customerCount = selectedKolokRows.size,
+                        total = selectedKolokRows.sumOf { it.rptag }
+                    )
+                    PremiumWarningBar(
+                        premiumStatus = premiumStatus,
+                        onOpen = { showMoreMenu = true }
+                    )
+
+                    if (allSortedRows.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("Belum ada data tunggakan.", color = TextMuted)
+                        }
+                    } else if (sortedRows.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("IDPEL tidak ditemukan di list.", color = TextMuted)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            state = customerListState,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(
+                                items = sortedRows,
+                                key = { "customer-${it.petugas}-${it.idpel}" },
+                                contentType = { "customer" }
+                            ) { row ->
+                                var mark by remember(row.idpel) { mutableStateOf(markStore.read(row.idpel)) }
+                                CustomerCard(
+                                    row = row,
+                                    mark = mark,
+                                    onColorChange = {
+                                        val next = mark.copy(colorIndex = (mark.colorIndex + 1) % MarkColors.size)
+                                        mark = next
+                                        markStore.save(row.idpel, next)
+                                    },
+                                    onPrint = { openReceiptPreview(row) }
+                                )
+                            }
+                            item { Spacer(Modifier.height(10.dp)) }
+                        }
+                    }
+                }
+            }
+            if (coordinatorMode) {
+                CoordinatorBottomNavigation(
+                    selected = coordinatorPage,
+                    onSummary = { coordinatorPage = CoordinatorPage.Summary },
+                    onDebts = { coordinatorPage = CoordinatorPage.Debts },
+                    onPrint = { coordinatorPage = CoordinatorPage.Print },
+                    onMenu = { showMoreMenu = true }
+                )
+            } else {
+                BottomNavigationBar(
+                    selected = BottomNavSelection.Home,
+                    onHome = { },
+                    onReceiptHistory = { showReceiptHistory = true },
+                    onStruk = { showPrintList = true },
+                    onMenu = { showMoreMenu = true }
+                )
+            }
         }
     }
 
@@ -1546,18 +1674,18 @@ private fun HomeScreen(
 
     if (showPrintList) {
         PrintListDialog(
-            rows = allSortedRows,
             onDismiss = { showPrintList = false },
-            onPrint = ::openReceiptPreview,
-            onSearchIdpel = { idpel ->
+            onPrint = { preview ->
+                showPrintList = false
+                receiptPreview = preview
+            },
+            onSearchIdpel = { idpel, onResult ->
                 searchReceiptByIdpel(
                     idpel = idpel,
                     accessToken = accessToken,
                     api = api,
                     settings = receiptSettings,
-                    premiumStatus = premiumStatus,
-                    onReady = { receiptPreview = it },
-                    onMessage = { printMessage = it }
+                    onResult = onResult
                 )
             }
         )
@@ -1591,9 +1719,6 @@ private fun HomeScreen(
     printMessage?.let { message ->
         MessageDialog(message = message, onDismiss = { printMessage = null })
     }
-    if (showReceiptHistory) {
-        ReceiptHistoryDialog(context, username, printer, receiptSettings.printerAddress) { showReceiptHistory = false }
-    }
 }
 
 @Composable
@@ -1602,7 +1727,9 @@ private fun HeaderPanel(
     count: Int,
     total: Double,
     searchQuery: String,
-    onSearchQueryChange: (String) -> Unit
+    onSearchQueryChange: (String) -> Unit,
+    dataUpdated: Boolean,
+    onStatusClick: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth()) {
         Box(
@@ -1612,6 +1739,17 @@ private fun HeaderPanel(
                 .background(Brush.linearGradient(listOf(DeepTeal, Color(0xFF007E9D))))
         ) {
             HeaderDecorations()
+            IconButton(
+                onClick = onStatusClick,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Circle,
+                    contentDescription = if (dataUpdated) "Data sudah terupdate" else "Data belum terupdate",
+                    tint = if (dataUpdated) Color(0xFF2ECC71) else Color(0xFFE53935),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -1660,6 +1798,245 @@ private fun HeaderPanel(
 }
 
 @Composable
+private fun CoordinatorSummaryScreen(
+    rows: List<CustomerDebt>,
+    dataUpdated: Boolean,
+    syncState: SyncState,
+    onRefresh: () -> Unit,
+    onSelectPetugas: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val summaries = remember(rows) {
+        rows.groupBy { it.petugas.trim().ifBlank { "Tanpa Petugas" } }
+            .map { (petugas, petugasRows) ->
+                PetugasDebtSummary(
+                    petugas = petugas,
+                    customerCount = petugasRows.size,
+                    total = petugasRows.sumOf { it.rptag },
+                    lastUpdate = petugasRows.map { it.uploadedAt }.filter { it.isNotBlank() }.maxOrNull().orEmpty()
+                )
+            }
+            .sortedWith(compareByDescending<PetugasDebtSummary> { it.total }.thenBy { it.petugas })
+    }
+    val total = remember(rows) { rows.sumOf { it.rptag } }
+
+    Column(modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .background(Brush.linearGradient(listOf(DeepTeal, Color(0xFF007E9D))))
+        ) {
+            HeaderDecorations()
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Circle,
+                    contentDescription = if (dataUpdated) "Data sudah terupdate" else "Data belum terupdate",
+                    tint = if (dataUpdated) Color(0xFF2ECC71) else Color(0xFFE53935),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Column(
+                Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("RINGKASAN KOORDINATOR", color = Color(0xFFBDEEF4), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                Text("NONET", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryCard("Petugas", summaries.size.toString(), SummaryIcon.People, Modifier.weight(1f))
+                    SummaryCard("Total Tunggakan", formatRupiah(total), SummaryIcon.Bill, Modifier.weight(1f))
+                }
+            }
+        }
+        SyncProgressBanner(syncState)
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("DAFTAR PETUGAS", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                Text("Pilih petugas untuk membuka Daftung dan mencetak struk.", color = TextMuted, fontSize = 11.sp)
+            }
+            Box(
+                Modifier.background(Color(0xFFE8F8FB), RoundedCornerShape(8.dp)).padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Text("${summaries.size} petugas", color = BrightTeal, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        if (summaries.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("Belum ada data petugas.", color = TextMuted)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(summaries, key = { it.petugas.uppercase(Locale.US) }) { summary ->
+                    CoordinatorPetugasCard(summary = summary, onClick = { onSelectPetugas(summary.petugas) })
+                }
+                item { Spacer(Modifier.height(10.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoordinatorPetugasCard(summary: PetugasDebtSummary, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .border(1.dp, Line, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(Modifier.size(42.dp).background(Color(0xFFE8F8FB), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Person, contentDescription = null, tint = BrightTeal, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(summary.petugas, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${summary.customerCount} pelanggan menunggak", color = TextMuted, fontSize = 11.sp)
+                if (summary.lastUpdate.isNotBlank()) {
+                    Text("Update ${formatDataVersionTime(summary.lastUpdate)}", color = TextMuted, fontSize = 10.sp, maxLines = 1)
+                }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(formatRupiah(summary.total), color = BrightTeal, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                Text("Buka Daftung  >", color = DeepTeal, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoordinatorPrintScreen(
+    modifier: Modifier = Modifier,
+    onHistory: () -> Unit,
+    onPrint: (ReceiptPreview) -> Unit,
+    onSearchIdpel: (String, (Result<ReceiptPreview>) -> Unit) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<ReceiptPreview?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun search() {
+        val idpel = normalizeIdpel(query)
+        if (idpel.isBlank()) {
+            found = null
+            error = "Masukkan IDPEL terlebih dahulu."
+            return
+        }
+        if (searching) return
+        searching = true
+        found = null
+        error = null
+        onSearchIdpel(idpel) { result ->
+            searching = false
+            result.onSuccess { found = it }
+                .onFailure { error = it.message ?: "IDPEL tidak ditemukan." }
+        }
+    }
+
+    Column(modifier.fillMaxWidth().background(AppBg)) {
+        Box(
+            Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(DeepTeal, Color(0xFF007E9D))))
+                .padding(horizontal = 16.dp, vertical = 18.dp)
+        ) {
+            Column {
+                Text("CETAK TUNGGAKAN", color = Color(0xFFBDEEF4), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                Text("Cari pelanggan dari 17 petugas", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                Modifier.weight(1f).height(40.dp).background(DeepTeal, RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Cari & Cetak", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            }
+            Box(
+                Modifier.weight(1f).height(40.dp).background(Color.White, RoundedCornerShape(8.dp))
+                    .border(1.dp, Line, RoundedCornerShape(8.dp)).clickable(onClick = onHistory),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Riwayat Cetak", color = DeepTeal, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Cari IDPEL", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Black)
+            Text("Pencarian mencakup seluruh pelanggan dari semua petugas.", color = TextMuted, fontSize = 11.sp)
+            TextField(
+                value = query,
+                onValueChange = {
+                    query = normalizeIdpel(it)
+                    found = null
+                    error = null
+                },
+                placeholder = { Text("Masukkan IDPEL", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = BrightTeal) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            DialogButton(
+                text = if (searching) "MENCARI..." else "CARI IDPEL",
+                filled = true,
+                onClick = ::search,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (searching) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), color = BrightTeal, strokeWidth = 2.5.dp)
+                }
+            }
+            error?.let { message ->
+                Box(
+                    Modifier.fillMaxWidth().background(Color(0xFFFFECEF), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFF3B8C0), RoundedCornerShape(8.dp)).padding(12.dp)
+                ) {
+                    Text(message, color = Color(0xFFC1121F), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            found?.let { preview ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BrightTeal),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF4FCFD))
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("PELANGGAN DITEMUKAN", color = BrightTeal, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text(preview.row.nama.ifBlank { "-" }, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                        Text("${preview.row.idpel} - ${preview.row.petugas}", color = TextMuted, fontSize = 12.sp)
+                        Text(formatRupiah(preview.row.rptag), color = BrightTeal, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                        Spacer(Modifier.height(4.dp))
+                        DialogButton("CETAK STRUK", filled = true, onClick = { onPrint(preview) }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SyncProgressBanner(syncState: SyncState) {
     when (syncState) {
         SyncState.Idle -> Unit
@@ -1681,53 +2058,6 @@ private fun SyncProgressBanner(syncState: SyncState) {
             }
         }
         is SyncState.Done -> Unit
-    }
-}
-
-@Composable
-private fun DataUpdateBanner(
-    dataNotice: DataUpdateNotice,
-    syncState: SyncState,
-    onRefresh: () -> Unit
-) {
-    val isLoading = syncState is SyncState.Running
-    val message = when (dataNotice) {
-        DataUpdateNotice.None -> "Data tunggakan Anda sudah terupdate."
-        is DataUpdateNotice.UpdateAvailable -> "Update baru ditemukan - ${formatUpdateBannerTime(dataNotice.uploadedAt)}"
-        is DataUpdateNotice.Updated -> "Data update ${formatUpdateBannerTime(dataNotice.uploadedAt)}"
-    }
-    val bg = when (dataNotice) {
-        is DataUpdateNotice.UpdateAvailable -> Color(0xFFFFF8E1)
-        else -> Color(0xFFE8F8EE)
-    }
-    val fg = when (dataNotice) {
-        is DataUpdateNotice.UpdateAvailable -> Color(0xFF8A5700)
-        else -> Color(0xFF1F7A3A)
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(bg)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = if (isLoading) "Memperbarui data..." else message,
-            modifier = Modifier.weight(1f),
-            color = fg,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (isLoading) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = BrightTeal)
-        } else {
-            IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh data", tint = BrightTeal, modifier = Modifier.size(19.dp))
-            }
-        }
     }
 }
 
@@ -1763,6 +2093,7 @@ private fun PremiumWarningBar(premiumStatus: PremiumStatus, onOpen: () -> Unit) 
 
 @Composable
 private fun BottomNavigationBar(
+    selected: BottomNavSelection,
     onHome: () -> Unit,
     onReceiptHistory: () -> Unit,
     onStruk: () -> Unit,
@@ -1777,14 +2108,46 @@ private fun BottomNavigationBar(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomNavItem("Home", selected = true, onClick = onHome, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Outlined.Groups, contentDescription = null, tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
+        BottomNavItem("Daftung", selected = selected == BottomNavSelection.Home, onClick = onHome, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.ListAlt, contentDescription = "Daftar Tunggakan", tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
         }
-        BottomNavItem("Riwayat Cetak", selected = false, onClick = onReceiptHistory, modifier = Modifier.weight(1f)) {
+        BottomNavItem("Cari & Cetak", selected = false, onClick = onStruk, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.Search, contentDescription = "Cari dan Cetak Struk", tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
+        }
+        BottomNavItem("Riwayat", selected = selected == BottomNavSelection.ReceiptHistory, onClick = onReceiptHistory, modifier = Modifier.weight(1f)) {
             Icon(Icons.Outlined.History, contentDescription = "Riwayat Cetak", tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
         }
-        BottomNavItem("All Pelanggan", selected = false, onClick = onStruk, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
+        BottomNavItem("Menu", selected = false, onClick = onMenu, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.Settings, contentDescription = null, tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun CoordinatorBottomNavigation(
+    selected: CoordinatorPage,
+    onSummary: () -> Unit,
+    onDebts: () -> Unit,
+    onPrint: () -> Unit,
+    onMenu: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White)
+            .border(1.dp, Line)
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BottomNavItem("Ringkasan", selected = selected == CoordinatorPage.Summary, onClick = onSummary, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.Groups, contentDescription = "Ringkasan petugas", tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
+        }
+        BottomNavItem("Daftung", selected = selected == CoordinatorPage.Debts, onClick = onDebts, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.ListAlt, contentDescription = "Daftar Tunggakan", tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
+        }
+        BottomNavItem("Cetak", selected = selected == CoordinatorPage.Print, onClick = onPrint, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.ReceiptLong, contentDescription = "Cari, cetak, dan riwayat", tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
         }
         BottomNavItem("Menu", selected = false, onClick = onMenu, modifier = Modifier.weight(1f)) {
             Icon(Icons.Outlined.Settings, contentDescription = null, tint = if (it) BrightTeal else TextMuted, modifier = Modifier.size(20.dp))
@@ -2180,6 +2543,34 @@ private fun KolokFilterBar(
 }
 
 @Composable
+private fun PetugasFilterBar(
+    options: List<String>,
+    selectedPetugas: String?,
+    onSelect: (String?) -> Unit
+) {
+    if (options.isEmpty()) return
+    Column(
+        modifier = Modifier.fillMaxWidth().background(Color.White).border(width = 1.dp, color = Line)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("PETUGAS", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Black)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            KolokFilterChip(label = "Semua", selected = selectedPetugas == null) { onSelect(null) }
+            options.forEach { petugas ->
+                KolokFilterChip(
+                    label = petugas,
+                    selected = selectedPetugas?.equals(petugas, ignoreCase = true) == true
+                ) { onSelect(petugas) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun KolokFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
@@ -2200,6 +2591,33 @@ private fun KolokFilterChip(label: String, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
+private fun KolokSummaryHeader(selectedKolok: String?, customerCount: Int, total: Double) {
+    val shortLabel = selectedKolok?.trim()?.lastOrNull()?.uppercaseChar()?.toString()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFFEAF6FB))
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column {
+            Text("RINGKASAN", color = BrightTeal, fontSize = 10.sp, fontWeight = FontWeight.Black)
+            Text(
+                if (shortLabel == null) "Semua KOLOK" else "KOLOK $shortLabel",
+                color = TextMain,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("$customerCount Pelanggan", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(formatRupiah(total), color = BrightTeal, fontSize = 16.sp, fontWeight = FontWeight.Black)
+        }
+    }
+}
+
+@Composable
 private fun CustomerCard(
     row: CustomerDebt,
     mark: CustomerMark,
@@ -2213,11 +2631,11 @@ private fun CustomerCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .border(1.dp, Line, RoundedCornerShape(10.dp)),
+            .padding(horizontal = 12.dp),
         shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
         colors = CardDefaults.cardColors(containerColor = background),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -2382,49 +2800,84 @@ private fun PrinterDialog(
 
 @Composable
 private fun PrintListDialog(
-    rows: List<CustomerDebt>,
     onDismiss: () -> Unit,
-    onPrint: (CustomerDebt) -> Unit,
-    onSearchIdpel: (String) -> Unit
+    onPrint: (ReceiptPreview) -> Unit,
+    onSearchIdpel: (String, (Result<ReceiptPreview>) -> Unit) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val visibleRows = remember(rows, query) {
-        rows.filter {
-            val q = query.trim()
-            q.isBlank() || it.idpel.contains(q, true) || it.nama.contains(q, true)
-        }.take(80)
+    var searching by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<ReceiptPreview?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun search() {
+        val idpel = normalizeIdpel(query)
+        if (idpel.isBlank()) {
+            found = null
+            error = "Masukkan IDPEL terlebih dahulu."
+            return
+        }
+        if (searching) return
+        searching = true
+        found = null
+        error = null
+        onSearchIdpel(idpel) { result ->
+            searching = false
+            result.onSuccess { found = it }
+                .onFailure { error = it.message ?: "IDPEL tidak ditemukan." }
+        }
     }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Cetak Struk", fontSize = 18.sp, fontWeight = FontWeight.Black, color = TextMain)
-                TextField(value = query, onValueChange = { query = it }, label = { Text("IDPEL") }, modifier = Modifier.fillMaxWidth())
-                DialogButton(
-                    "CARI IDPEL",
-                    filled = true,
-                    onClick = {
-                        val idpel = query.trim()
-                        if (idpel.isNotBlank()) onSearchIdpel(idpel)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Cari & Cetak", fontSize = 18.sp, fontWeight = FontWeight.Black, color = TextMain)
+                Text("Masukkan IDPEL pelanggan yang akan dicetak.", color = TextMuted, fontSize = 12.sp)
+                TextField(
+                    value = query,
+                    onValueChange = {
+                        query = normalizeIdpel(it)
+                        found = null
+                        error = null
                     },
+                    label = { Text("IDPEL") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = BrightTeal) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Bisa cetak IDPEL saldo akhir walaupun tidak tampil di list petugas.", color = TextMuted, fontSize = 11.sp)
-                LazyColumn(Modifier.height(360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(visibleRows, key = { it.idpel }) { row ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, Line, RoundedCornerShape(8.dp))
-                                .clickable { onPrint(row) }
-                                .padding(9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(row.idpel, fontWeight = FontWeight.Black, color = TextMain)
-                                Text(row.nama, color = TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Text("Cetak", color = BrightTeal, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                DialogButton(
+                    if (searching) "MENCARI..." else "CARI IDPEL",
+                    filled = true,
+                    onClick = ::search,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (searching) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(26.dp), color = BrightTeal, strokeWidth = 2.5.dp)
+                    }
+                }
+                error?.let { message ->
+                    Box(
+                        Modifier.fillMaxWidth().background(Color(0xFFFFECEF), RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFFF3B8C0), RoundedCornerShape(8.dp)).padding(12.dp)
+                    ) {
+                        Text(message, color = Color(0xFFC1121F), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                found?.let { preview ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BrightTeal),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF4FCFD))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("PELANGGAN DITEMUKAN", color = BrightTeal, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                            Text(preview.row.nama.ifBlank { "-" }, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                            Text(preview.row.idpel, color = TextMuted, fontSize = 13.sp)
+                            Text(formatRupiah(preview.row.rptag), color = BrightTeal, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                            Spacer(Modifier.height(4.dp))
+                            DialogButton("CETAK STRUK", filled = true, onClick = { onPrint(preview) }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -2753,25 +3206,20 @@ private fun searchReceiptByIdpel(
     accessToken: String,
     api: SupabaseApi,
     settings: ReceiptSettings,
-    premiumStatus: PremiumStatus,
-    onReady: (ReceiptPreview) -> Unit,
-    onMessage: (String) -> Unit
+    onResult: (Result<ReceiptPreview>) -> Unit
 ) {
     thread {
         val result = runCatching {
             val normalized = normalizeIdpel(idpel)
             val row = AppMemoryCache.home?.allRows?.firstOrNull { normalizeIdpel(it.idpel) == normalized }
                 ?: api.fetchRemainingCustomerByIdpel(accessToken, normalized)
-                ?: throw IllegalStateException("IDPEL $normalized tidak ditemukan di saldo akhir.")
+                ?: throw IllegalStateException("IDPEL tidak ditemukan.")
             val meter = AppMemoryCache.home?.meters?.get(row.idpel)
                 ?: runCatching { api.fetchReceiptMeter(accessToken, row.idpel) }.getOrNull()
             ReceiptPreview(row, meter, settings)
         }
 
-        runOnMainThread {
-            result.onSuccess(onReady)
-                .onFailure { onMessage("Gagal mencari IDPEL: ${it.message ?: "periksa data online."}") }
-        }
+        runOnMainThread { onResult(result) }
     }
 }
 
@@ -3081,6 +3529,17 @@ private fun displayNameForUsername(username: String, dataName: String?): String 
 }
 
 private enum class SummaryIcon { People, Bill }
+
+private enum class BottomNavSelection { Home, ReceiptHistory }
+
+private enum class CoordinatorPage { Summary, Debts, Print }
+
+private data class PetugasDebtSummary(
+    val petugas: String,
+    val customerCount: Int,
+    val total: Double,
+    val lastUpdate: String
+)
 
 private enum class LoginFeedback { Idle, Loading, Success }
 
