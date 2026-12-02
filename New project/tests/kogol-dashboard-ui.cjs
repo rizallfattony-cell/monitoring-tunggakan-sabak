@@ -265,13 +265,20 @@ fs.mkdirSync(qa, { recursive: true });
       return {
         container: rect('.dashboard-container'),
         kogol: rect('#kogolDashboardPanel'),
-        lpb: rect('.pln-operational-split'),
+        status: rect('.overview-data-status'),
         performance: rect('#debtPerformancePanel'),
       };
     });
     assert.ok(dashboardBounds.container.width <= 1500, 'Dashboard container respects the 1500px maximum');
-    assert.ok(Math.abs(dashboardBounds.kogol.left - dashboardBounds.lpb.left) < 1, 'Kogol and LPB left edges align');
+    assert.ok(Math.abs(dashboardBounds.kogol.left - dashboardBounds.status.left) < 1, 'Kogol and status data left edges align');
     assert.ok(Math.abs(dashboardBounds.kogol.right - dashboardBounds.performance.right) < 1, 'Kogol and performance right edges align');
+    assert.equal(await page.locator('#lpbOverviewPanel').isVisible(), false, 'Dashboard LPB tidak bercampur dengan dashboard tunggakan');
+    assert.equal(await page.locator('[data-tab-panel="lpb-overview"] #lpbOverviewPanel').count(), 1, 'Dashboard LPB memiliki panel tersendiri');
+
+    await page.evaluate(() => switchTab('lpb-overview'));
+    assert.equal(await page.evaluate(() => state.activeTab), 'lpb-overview');
+    assert.equal(await page.locator('#lpbOverviewPanel').isVisible(), true);
+    assert.equal(await page.locator('#lpbDashboardMonth').inputValue(), '2026-10');
 
     await page.evaluate(() => {
       state.lpbMonitoring = normalizeLpbMonitoringState({
@@ -324,6 +331,7 @@ fs.mkdirSync(qa, { recursive: true });
       ];
       state.anomalies = [{ type: 'Saldo akhir naik', message: 'Contoh petugas: saldo akhir lebih besar dari saldo awal pada IDPEL atau rupiah.' }];
       state.uploadMeta.akhir = { uploadedAt: '2026-10-20T01:00:00Z' };
+      switchTab('overview');
     });
     await page.locator('[data-kogol-key="KOGOL_0"]').click();
     await page.waitForFunction(() => document.querySelector('[data-tab-panel="kogol0-detail"]').classList.contains('is-active'));
@@ -578,6 +586,7 @@ fs.mkdirSync(qa, { recursive: true });
     await page.locator('#kogolDashboardPanel').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(qa, 'kogol-dashboard-mobile.png'), fullPage: true });
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('.kogol-card')].some((card) => card.scrollWidth > card.clientWidth)), false, 'Exact rupiah values fit Kogol cards on mobile');
+    await page.evaluate(() => switchTab('lpb-overview'));
     await page.locator('.lpb-overview').scrollIntoViewIfNeeded();
     await page.locator('.lpb-overview').screenshot({ path: path.join(qa, 'lpb-dashboard-mobile.png') });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'LPB dashboard fits mobile viewport');

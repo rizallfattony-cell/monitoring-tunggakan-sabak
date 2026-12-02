@@ -143,6 +143,8 @@ const els = {
   overviewDilStatus: document.querySelector("#overviewDilStatus"),
   overviewAwalStatus: document.querySelector("#overviewAwalStatus"),
   overviewAkhirStatus: document.querySelector("#overviewAkhirStatus"),
+  lpbDashboardMonth: document.querySelector("#lpbDashboardMonth"),
+  lpbDashboardRefresh: document.querySelector("#lpbDashboardRefresh"),
   lpbOverviewPanel: document.querySelector("#lpbOverviewPanel"),
   lpbOverviewStatus: document.querySelector("#lpbOverviewStatus"),
   lpbOverviewChart: document.querySelector("#lpbOverviewChart"),
@@ -471,6 +473,8 @@ function attachEvents() {
   els.exportDailyExcelTopButton?.addEventListener("click", exportDailyPelunasanExcel);
   els.exportDailyJpgTopButton?.addEventListener("click", exportDailyPelunasanJpg);
   els.kogolMonthInput?.addEventListener("change", handleKogolMonthChange);
+  els.lpbDashboardMonth?.addEventListener("change", handleKogolMonthChange);
+  els.lpbDashboardRefresh?.addEventListener("click", renderLpbOverview);
   els.kogol3AwalInput?.addEventListener("change", (event) => handleKogolUpload(event, "kogol3", "awal"));
   els.kogol3Input?.addEventListener("change", (event) => handleKogolUpload(event, "kogol3", "akhir"));
   els.kogol4AwalInput?.addEventListener("change", (event) => handleKogolUpload(event, "kogol4", "awal"));
@@ -634,9 +638,10 @@ function switchTab(tabName) {
     const active = (button.dataset.tab === tabName || combinedMonitoringNav)
       && (!button.dataset.uploadView || button.dataset.uploadView === state.uploadView);
     const isRepeatedSubMenu = button.classList.contains("tree-child");
+    const isDashboardSubMenu = button.classList.contains("dashboard-nav-child");
     const isOverviewCard = button.classList.contains("overview-card");
     const shouldHighlight = active && !isOverviewCard
-      && (!isRepeatedSubMenu || button.hasAttribute("data-primary-nav") || document.activeElement === button);
+      && (!isRepeatedSubMenu || isDashboardSubMenu || button.hasAttribute("data-primary-nav") || document.activeElement === button);
     button.classList.toggle("is-active", shouldHighlight);
     button.setAttribute("aria-selected", active ? "true" : "false");
   });
@@ -654,13 +659,13 @@ function switchTab(tabName) {
   if (tabName === "upload") renderUploadView();
   if (tabName === "comparison") renderComparisonMonitoring();
   if (tabName === "lpb") renderLpbMonitoring();
+  if (tabName === "lpb-overview") renderLpbOverview();
   if (tabName === "premium") {
     resetPremiumMonitoringFilters();
     loadPremiumAdminData();
   }
   if (tabName === "receipt-history") receiptHistoryController.load();
   if (tabName === "overview") {
-    renderLpbOverview();
     debtPerformanceController.load({ silent: true });
     kogolDashboardController.load({ silent: true });
   }
@@ -797,7 +802,8 @@ function renderUploadView() {
 
 function tabTitle(tabName) {
   const titles = {
-    overview: "Dashboard",
+    overview: "Dashboard Tunggakan",
+    "lpb-overview": "Dashboard LPB",
     "kogol0-detail": "Monitoring Kogol 0",
     upload: state.uploadView === "stand-meter" ? "Upload Stand" : "Upload Data",
     laporan: "Monitoring Kogol 0",
@@ -2730,6 +2736,8 @@ function applyRoleView() {
   const comparisonPanel = document.querySelector('[data-tab-panel="comparison"]');
   const kogolTab = document.querySelector('[data-tab="kogol"]');
   const kogolPanel = document.querySelector('[data-tab-panel="kogol"]');
+  const lpbOverviewTab = document.querySelector('[data-tab="lpb-overview"]');
+  const lpbOverviewPanel = document.querySelector('[data-tab-panel="lpb-overview"]');
   els.adminOnlyMenus.forEach((item) => {
     item.hidden = petugasMode;
   });
@@ -2740,8 +2748,9 @@ function applyRoleView() {
   if (comparisonPanel && petugasMode) comparisonPanel.hidden = true;
   if (kogolTab) kogolTab.hidden = petugasMode;
   if (kogolPanel && petugasMode) kogolPanel.hidden = true;
-  if (els.lpbOverviewPanel) els.lpbOverviewPanel.hidden = petugasMode;
-  if (petugasMode && ["saldo-rata", "pelunasan-harian", "comparison", "kogol", "premium", "sync-status", "receipt-history"].includes(state.activeTab)) switchTab("laporan");
+  if (lpbOverviewTab) lpbOverviewTab.hidden = petugasMode;
+  if (lpbOverviewPanel && petugasMode) lpbOverviewPanel.hidden = true;
+  if (petugasMode && ["saldo-rata", "pelunasan-harian", "comparison", "kogol", "lpb-overview", "premium", "sync-status", "receipt-history"].includes(state.activeTab)) switchTab("laporan");
   if (els.standUploadPanel) els.standUploadPanel.hidden = petugasMode || state.uploadView !== "stand-meter";
   if (els.summaryGrid) els.summaryGrid.hidden = petugasMode;
   if (els.toolbar) els.toolbar.hidden = false;
@@ -5489,6 +5498,7 @@ function renderKogolDashboardControls() {
   const month = normalizeMonthKey(state.kogolDashboard.selectedMonth);
   state.kogolDashboard.selectedMonth = month;
   els.kogolMonthInput.value = month;
+  if (els.lpbDashboardMonth) els.lpbDashboardMonth.value = month;
   setKogolUploadStatus();
   renderLpbOverview();
 }

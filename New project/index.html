@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="./kogol0-detail.css?v=20261125-maximize-v11" />
     <link rel="stylesheet" href="./lpb-dashboard.css?v=20261106-dashboard-usulan-v1" />
     <link rel="stylesheet" href="./dashboard-redesign.css?v=20261113-dashboard-hero-v1" />
-    <link rel="stylesheet" href="./pln-corporate-ui.css?v=20261125-loader-duration-v12" />
+    <link rel="stylesheet" href="./pln-corporate-ui.css?v=20261202-dashboard-split-v13" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="./supabase-config.js"></script>
@@ -113,10 +113,17 @@
             </div>
           </div>
           <nav class="tree-menu">
-            <button class="tree-parent dashboard-menu-button is-active" type="button" data-tab="overview">
-              <i class="tree-menu-icon" data-lucide="layout-dashboard" aria-hidden="true"></i>
-              Dashboard
-            </button>
+            <section class="tree-group is-open">
+              <button class="tree-parent is-active" type="button" data-tree-toggle="dashboard" aria-expanded="true">
+                <i class="tree-menu-icon" data-lucide="layout-dashboard" aria-hidden="true"></i>
+                Dashboard
+                <i class="tree-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
+              </button>
+              <div class="tree-children">
+                <button class="tree-child dashboard-nav-child is-active" type="button" data-tab="overview">Dashboard Tunggakan</button>
+                <button class="tree-child dashboard-nav-child admin-only-menu" type="button" data-tab="lpb-overview">Dashboard LPB</button>
+              </div>
+            </section>
             <section class="tree-group">
               <button class="tree-parent" type="button" data-tree-toggle="database">
                 <i class="tree-menu-icon" data-lucide="database" aria-hidden="true"></i>
@@ -282,30 +289,7 @@
                   </div>
                 </section>
 
-                <div class="pln-operational-split">
-                <section class="lpb-overview" id="lpbOverviewPanel" aria-labelledby="lpbOverviewTitle">
-                  <header class="lpb-overview-head">
-                    <div>
-                      <span class="overview-eyebrow">Pelaksanaan Lapangan</span>
-                      <h2 id="lpbOverviewTitle">Dashboard Pelaksanaan LPB</h2>
-                      <p id="lpbOverviewStatus">Memuat realisasi LPB...</p>
-                    </div>
-                    <button class="overview-text-button" type="button" data-tab="lpb" aria-label="Buka Monitoring LPB">Monitoring LPB</button>
-                  </header>
-                  <div class="lpb-overview-body">
-                    <div class="lpb-overview-hero">
-                      <div class="lpb-overview-chart" id="lpbOverviewChart" role="img" aria-label="Realisasi LPB belum tersedia"></div>
-                      <small><strong id="lpbOverviewRealization">-</strong> <span id="lpbOverviewRealizationDetail">IDPEL selesai</span></small>
-                    </div>
-                    <div class="lpb-overview-facts">
-                      <div><span>Target bulanan</span><strong id="lpbOverviewTarget">-</strong><small>17 petugas</small></div>
-                      <div><span>Sisa target</span><strong id="lpbOverviewRemaining">-</strong><small>IDPEL menuju target</small></div>
-                      <div class="lpb-overview-pace" id="lpbOverviewPace"><span>Progres bulan</span><strong id="lpbOverviewPaceStatus">Menunggu data LPB</strong><small id="lpbOverviewPaceLegend">Target ideal sesuai tanggal data terbaru.</small></div>
-                    </div>
-                  </div>
-                </section>
-
-                <aside class="overview-data-status">
+                <aside class="overview-data-status is-dashboard-wide">
                   <div class="overview-section-title">
                     <div>
                       <span class="overview-eyebrow">Kesiapan Sistem</span>
@@ -329,7 +313,6 @@
                   </div>
                   <button class="button secondary overview-upload-button" type="button" data-tab="upload" data-upload-view="database">Kelola data</button>
                 </aside>
-                </div>
 
                 <div class="overview-dashboard-grid">
                   <section class="overview-performance">
@@ -455,6 +438,48 @@
                   </section>
                 </section>
                 </div>
+              </div>
+            </section>
+
+            <section class="tab-panel" data-tab-panel="lpb-overview" hidden>
+              <div class="lpb-dashboard-page">
+                <header class="lpb-dashboard-page-head">
+                  <div>
+                    <span class="overview-eyebrow">Pelaksanaan Lapangan</span>
+                    <h1>Dashboard LPB</h1>
+                    <p>Ringkasan target dan realisasi Lembar Pemantauan Baca per periode.</p>
+                  </div>
+                  <div class="lpb-dashboard-page-actions">
+                    <label class="field compact-field" for="lpbDashboardMonth">
+                      <span>Bulan</span>
+                      <input id="lpbDashboardMonth" type="month" />
+                    </label>
+                    <button class="icon-button" id="lpbDashboardRefresh" type="button" aria-label="Muat ulang dashboard LPB" title="Muat ulang dashboard LPB"><i data-lucide="refresh-cw" aria-hidden="true"></i></button>
+                    <button class="button primary" type="button" data-tab="lpb">Monitoring LPB</button>
+                  </div>
+                </header>
+
+                <section class="lpb-overview" id="lpbOverviewPanel" aria-labelledby="lpbOverviewTitle">
+                  <header class="lpb-overview-head">
+                    <div>
+                      <span class="overview-eyebrow">Realisasi Bulanan</span>
+                      <h2 id="lpbOverviewTitle">Pelaksanaan LPB</h2>
+                      <p id="lpbOverviewStatus">Memuat realisasi LPB...</p>
+                    </div>
+                    <button class="overview-text-button" type="button" data-tab="lpb" aria-label="Buka Monitoring LPB">Lihat rincian</button>
+                  </header>
+                  <div class="lpb-overview-body">
+                    <div class="lpb-overview-hero">
+                      <div class="lpb-overview-chart" id="lpbOverviewChart" role="img" aria-label="Realisasi LPB belum tersedia"></div>
+                      <small><strong id="lpbOverviewRealization">-</strong> <span id="lpbOverviewRealizationDetail">IDPEL selesai</span></small>
+                    </div>
+                    <div class="lpb-overview-facts">
+                      <div><span>Target bulanan</span><strong id="lpbOverviewTarget">-</strong><small>17 petugas</small></div>
+                      <div><span>Sisa target</span><strong id="lpbOverviewRemaining">-</strong><small>IDPEL menuju target</small></div>
+                      <div class="lpb-overview-pace" id="lpbOverviewPace"><span>Progres bulan</span><strong id="lpbOverviewPaceStatus">Menunggu data LPB</strong><small id="lpbOverviewPaceLegend">Target ideal sesuai tanggal data terbaru.</small></div>
+                    </div>
+                  </div>
+                </section>
               </div>
             </section>
 
@@ -1407,6 +1432,6 @@
     <script src="./debt-performance.js?v=20261031-daily-performance-v5"></script>
     <script src="./kogol-dashboard.js?v=20261122-donut-percent-v4"></script>
     <script src="./kogol0-detail.js?v=20261125-maximize-v11"></script>
-    <script src="./app.js?v=20261126-premium-filter-v13"></script>
+    <script src="./app.js?v=20261202-dashboard-split-v14"></script>
   </body>
 </html>
