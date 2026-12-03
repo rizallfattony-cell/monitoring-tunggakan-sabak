@@ -63,9 +63,10 @@ async function openMonalisaReport(context, config) {
     throw new Error("Sesi MONALISA belum login. Jalankan npm run setup-session.");
   }
 
-  const tab = page.locator('[data-tab="saldo-rata"]');
-  await tab.waitFor({ state: "visible" });
-  await tab.click();
+  await page.locator("#appShell:not([hidden])").waitFor({ state: "visible" });
+  await page.waitForFunction(() => typeof switchTab === "function");
+  await page.evaluate(() => switchTab("saldo-rata"));
+  await page.locator('[data-tab-panel="saldo-rata"]:not([hidden])').waitFor({ state: "visible" });
   await page.locator("#saldoAverageReportText").waitFor({ state: "visible" });
 
   const payload = await page.evaluate(() => ({
