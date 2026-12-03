@@ -10,6 +10,12 @@
     return digits ? Number(digits) : NaN;
   }
 
+  function normalizePivotMarkers(value) {
+    return String(value ?? "")
+      .replace(/\[(?:collapse|expand)\]\s*(?=\d+\s+BERJALAN\b)/gi, "")
+      .replace(/\b(?:collapse|expand)\s*[:\-]?\s*(?=\d+\s+BERJALAN\b)/gi, "");
+  }
+
   function splitCells(line) {
     const trimmed = String(line || "").trim();
     if (!trimmed) return [];
@@ -57,7 +63,7 @@
   }
 
   function parse(text) {
-    const source = String(text || "").trim();
+    const source = normalizePivotMarkers(text).trim();
     if (!source) {
       return { ok: false, rows: {}, values: null, errors: ["Data EIS belum ditempel."] };
     }

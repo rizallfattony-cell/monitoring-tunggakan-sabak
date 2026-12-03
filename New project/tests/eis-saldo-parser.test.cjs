@@ -33,3 +33,21 @@ test("mendukung hasil salin yang hanya dipisahkan spasi", () => {
   assert.equal(result.ok, true);
   assert.equal(result.values.kogol3Perkantoran, 610912292);
 });
+
+test("mendukung penanda Collapse pada hasil salin pivot EIS", () => {
+  const result = parse(`[Collapse]0 BERJALAN 19,383 5,797,412,327 474,749,350 4,690,000 0 3,320,000
+[Collapse]3 BERJALAN 522 610,748,648 0 3,497,052 0 28,895,922
+643,141,622 0
+[Collapse]4 BERJALAN 11 16,355,003 1,635,501 0 0 0
+17,990,504 0
+14390 Total 19,916 6,424,535,978 474,749,350 8,187,767 0 32,217,465`);
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.values, {
+    kogol0Berjalan: 5797412327,
+    kogol0Tunggakan: 0,
+    kogol3Perkantoran: 610748648,
+    kogol3Pju: 0,
+    kogol4: 16355003,
+  });
+});
