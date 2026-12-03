@@ -203,15 +203,27 @@ async function prepareWhatsappMessage(context, config, report) {
   return { page, composer };
 }
 
-async function clickSend(page, timeout) {
-  const sendButton = page.getByRole("button", { name: /send/i }).last();
-  if (await sendButton.isVisible().catch(() => false)) {
-    await sendButton.click();
+async function clickSend(page, composer) {
+  const candidates = [
+    page.getByRole("button", { name: /send|kirim/i }).last(),
+    page.locator('button:has([data-icon="send"])').last(),
+    page.locator('button[aria-label*="send" i], button[aria-label*="kirim" i], button[title*="send" i], button[title*="kirim" i]').last(),
+    page.locator('[data-icon="send"]').last(),
+  ];
+
+  try {
+    const button = await Promise.any(candidates.map(async (candidate) => {
+      await candidate.waitFor({ state: "visible", timeout: 10000 });
+      return candidate;
+    }));
+    await button.click({ timeout: 10000 });
+    log("Tombol kirim WhatsApp berhasil diklik.");
     return;
+  } catch (error) {
+    await composer.click();
+    await composer.press("Enter");
+    log("Pesan WhatsApp dikirim dengan tombol Enter.");
   }
-  const iconButton = page.locator('[data-icon="send"]').last();
-  await iconButton.waitFor({ state: "visible", timeout });
-  await iconButton.click();
 }
 
 async function run() {
@@ -260,7 +272,7 @@ async function run() {
       return;
     }
 
-    await clickSend(whatsapp.page, Number(config.navigationTimeoutMs || 60000));
+    await clickSend(whatsapp.page, whatsapp.composer);
     await whatsapp.page.waitForFunction(() => {
       const composer = document.querySelector('footer [contenteditable="true"][role="textbox"], footer [contenteditable="true"]');
       return !composer || !composer.textContent.trim();
