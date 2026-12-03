@@ -80,9 +80,8 @@ async function findWhatsappSearch(page, timeout) {
   const candidates = [
     { name: "side-role", locator: page.locator('#side [contenteditable="true"][role="textbox"]').first() },
     { name: "side-tab", locator: page.locator('#side [contenteditable="true"][data-tab="3"]').first() },
-    { name: "accessible-search", locator: page.getByRole("textbox", { name: /search/i }).first() },
-    { name: "global-tab", locator: page.locator('[contenteditable="true"][data-tab="3"]').first() },
-    { name: "global-role", locator: page.locator('[contenteditable="true"][role="textbox"]').first() },
+    { name: "accessible-search", locator: page.getByRole("textbox", { name: /search|cari/i }).first() },
+    { name: "search-input", locator: page.locator('input[placeholder*="search" i], input[placeholder*="cari" i], input[aria-label*="search" i], input[aria-label*="cari" i], input[type="search"]').first() },
   ];
 
   try {
@@ -97,6 +96,66 @@ async function findWhatsappSearch(page, timeout) {
   }
 }
 
+function getWhatsappComposer(page) {
+  return page.locator('#main footer [contenteditable="true"][role="textbox"], #main footer [contenteditable="true"], footer [contenteditable="true"][role="textbox"], footer [contenteditable="true"]').last();
+}
+
+function getExactWhatsappGroup(scope, groupName) {
+  const byTitle = scope.locator(`span[title=${JSON.stringify(groupName)}]`);
+  const byExactText = scope.getByText(groupName, { exact: true });
+  return byTitle.or(byExactText).first();
+}
+
+async function useOpenWhatsappGroup(page, groupName) {
+  const header = page.locator("#main header");
+  const exactGroup = getExactWhatsappGroup(header, groupName);
+  const composer = getWhatsappComposer(page);
+  try {
+    await Promise.all([
+      exactGroup.waitFor({ state: "visible", timeout: 10000 }),
+      composer.waitFor({ state: "visible", timeout: 10000 }),
+    ]);
+    log("Grup WhatsApp tujuan sudah terbuka.", { group: groupName });
+    return composer;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function selectVisibleWhatsappGroup(page, groupName) {
+  const chatList = page.locator("#pane-side");
+  const exactGroup = getExactWhatsappGroup(chatList, groupName);
+  try {
+    await exactGroup.waitFor({ state: "visible", timeout: 10000 });
+    await exactGroup.click();
+    const composer = getWhatsappComposer(page);
+    await composer.waitFor({ state: "visible", timeout: 10000 });
+    log("Grup WhatsApp dipilih dari daftar chat.", { group: groupName });
+    return composer;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function openWhatsappSearch(page) {
+  const candidates = [
+    page.locator('#side [data-icon="search"]').first(),
+    page.locator('#side').getByRole("button", { name: /search|cari/i }).first(),
+    page.locator('button[aria-label*="search" i], button[aria-label*="cari" i], button[title*="search" i], button[title*="cari" i]').first(),
+    page.locator('[data-icon="search"]').first(),
+  ];
+  try {
+    const button = await Promise.any(candidates.map(async (candidate) => {
+      await candidate.waitFor({ state: "visible", timeout: 10000 });
+      return candidate;
+    }));
+    await button.click();
+    log("Tombol pencarian WhatsApp dibuka.");
+  } catch (error) {
+    // Some WhatsApp layouts expose the search field without a separate button.
+  }
+}
+
 async function selectWhatsappGroup(page, search, groupName, timeout) {
   await search.click();
   await search.press("Control+A").catch(() => {});
@@ -107,9 +166,7 @@ async function selectWhatsappGroup(page, search, groupName, timeout) {
   const chatList = page.locator("#pane-side");
   await chatList.waitFor({ state: "visible", timeout });
 
-  const byTitle = chatList.locator(`span[title=${JSON.stringify(groupName)}]`);
-  const byExactText = chatList.getByText(groupName, { exact: true });
-  const exactGroup = byTitle.or(byExactText).first();
+  const exactGroup = getExactWhatsappGroup(chatList, groupName);
 
   try {
     await exactGroup.waitFor({ state: "visible", timeout });
@@ -127,11 +184,20 @@ async function prepareWhatsappMessage(context, config, report) {
   const page = await context.newPage();
   page.setDefaultTimeout(timeout);
   await page.goto("https://web.whatsapp.com/", { waitUntil: "domcontentloaded" });
-  const search = await findWhatsappSearch(page, timeout);
-  await selectWhatsappGroup(page, search, config.whatsappGroupName, timeout);
+  await page.waitForTimeout(3000);
 
-  const composer = page.locator('footer [contenteditable="true"][role="textbox"], footer [contenteditable="true"]').last();
-  await composer.waitFor({ state: "visible", timeout });
+  let composer = await useOpenWhatsappGroup(page, config.whatsappGroupName);
+  if (!composer) composer = await selectVisibleWhatsappGroup(page, config.whatsappGroupName);
+  if (!composer) {
+    await openWhatsappSearch(page);
+    const search = await findWhatsappSearch(page, timeout).catch(async (error) => {
+      await page.screenshot({ path: path.join(logDir, "whatsapp-search-not-found.png"), fullPage: false }).catch(() => {});
+      throw error;
+    });
+    await selectWhatsappGroup(page, search, config.whatsappGroupName, timeout);
+    composer = getWhatsappComposer(page);
+    await composer.waitFor({ state: "visible", timeout });
+  }
   await composer.click();
   await composer.fill(report);
   return { page, composer };
