@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { getDateKey, hasSentForDate, parseRupiahLine, validateReport } = require("../report-utils.cjs");
+const { getDateKey, hasSentForDate, parseRupiahLine, shouldRolloverSaldo, validateReport } = require("../report-utils.cjs");
 
 const REPORT = `*LAPORAN HARIAN ULP MUARA SABAK*
 *Kamis, 03 Desember 2026*
@@ -45,4 +45,11 @@ test("menolak impor EIS dari hari sebelumnya", () => {
 test("mencegah pengiriman kedua pada tanggal yang sama", () => {
   const ledger = { sent: [{ dateKey: "2026-12-03", status: "sent" }] };
   assert.equal(hasSentForDate(ledger, getDateKey(new Date("2026-12-03T09:15:00.000Z"), "Asia/Jakarta")), true);
+});
+
+test("memindahkan Saldo Akhir menjadi Saldo Awal hanya pada hari baru", () => {
+  const now = new Date("2026-12-03T09:15:00.000Z");
+  assert.equal(shouldRolloverSaldo({ importedAt: "2026-12-02T08:00:00.000Z" }, now), true);
+  assert.equal(shouldRolloverSaldo({ importedAt: "2026-12-03T01:00:00.000Z" }, now), false);
+  assert.equal(shouldRolloverSaldo(null, now), false);
 });

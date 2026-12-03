@@ -61,5 +61,12 @@ function hasSentForDate(ledger, dateKey) {
   return Array.isArray(ledger?.sent) && ledger.sent.some((entry) => entry.dateKey === dateKey && entry.status === "sent");
 }
 
-module.exports = { getDateKey, hashReport, hasSentForDate, parseRupiahLine, validateReport };
+function shouldRolloverSaldo(source, now = new Date(), timezone = "Asia/Jakarta") {
+  if (!source?.importedAt) return false;
+  const importedAt = new Date(source.importedAt);
+  if (Number.isNaN(importedAt.getTime())) return false;
+  return getDateKey(importedAt, timezone) !== getDateKey(now, timezone);
+}
+
+module.exports = { getDateKey, hashReport, hasSentForDate, parseRupiahLine, shouldRolloverSaldo, validateReport };
 

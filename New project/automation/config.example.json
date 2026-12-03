@@ -1,5 +1,7 @@
 {
   "monalisaUrl": "https://monalisa-superweb.vercel.app",
+  "eisUrl": "http://10.72.35.11/eis/default.aspx",
+  "eisAutoImport": true,
   "whatsappGroupName": "GANTI DENGAN NAMA GRUP UJI",
   "timezone": "Asia/Jakarta",
   "scheduleTime": "16:15",

@@ -16,9 +16,10 @@ const profileDir = path.join(root, ".profile");
     args: ["--start-maximized"],
   });
   await context.newPage().then((page) => page.goto(config.monalisaUrl));
+  await context.newPage().then((page) => page.goto(config.eisUrl || "http://10.72.35.11/eis/default.aspx"));
   await context.newPage().then((page) => page.goto("https://web.whatsapp.com/"));
-  console.log("\nLogin ke MONALISA dan WhatsApp Web pada jendela Chrome khusus ini.");
-  console.log("Setelah keduanya siap, kembali ke terminal lalu tekan ENTER.\n");
+  console.log("\nLogin ke MONALISA, EIS, dan WhatsApp Web pada jendela Chrome khusus ini.");
+  console.log("Pastikan EIS sudah menampilkan halaman utama, lalu kembali ke terminal dan tekan ENTER.\n");
   const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
   await new Promise((resolve) => prompt.question("Tekan ENTER untuk menyimpan sesi dan menutup Chrome...", resolve));
   prompt.close();

@@ -5,6 +5,7 @@
   "description": "Agent lokal untuk validasi dan pengiriman laporan harian MONALISA ke grup WhatsApp.",
   "scripts": {
     "setup-session": "node setup-session.cjs",
+    "eis-test": "node agent.cjs --eis-only",
     "dry-run": "node agent.cjs --dry-run",
     "send": "node agent.cjs --send",
     "test": "node --test tests/*.test.cjs"

@@ -3,7 +3,8 @@ const path = require("node:path");
 const readline = require("node:readline");
 const { chromium } = require("playwright-core");
 const { readJsonFile } = require("./json-utils.cjs");
-const { hasSentForDate, validateReport } = require("./report-utils.cjs");
+const { hasSentForDate, shouldRolloverSaldo, validateReport } = require("./report-utils.cjs");
+const { parse: parseEisSaldo } = require("../eis-saldo-parser.js");
 
 const root = __dirname;
 const configPath = path.join(root, "config.json");
@@ -43,6 +44,8 @@ function loadConfig() {
     throw new Error("whatsappGroupName belum diatur di config.json.");
   }
   if (!fs.existsSync(config.chromePath)) throw new Error(`Chrome tidak ditemukan: ${config.chromePath}`);
+  config.eisUrl = config.eisUrl || "http://10.72.35.11/eis/default.aspx";
+  config.eisAutoImport = config.eisAutoImport !== false;
   return config;
 }
 
@@ -53,7 +56,116 @@ async function waitForOperator(message) {
   prompt.close();
 }
 
-async function openMonalisaReport(context, config) {
+async function findVisibleText(page, text, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    for (const frame of page.frames()) {
+      const matches = frame.getByText(text, { exact: true });
+      const count = Math.min(await matches.count().catch(() => 0), 20);
+      for (let index = 0; index < count; index += 1) {
+        const match = matches.nth(index);
+        if (await match.isVisible().catch(() => false)) return match;
+      }
+    }
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`Kontrol EIS tidak ditemukan: ${text}`);
+}
+
+async function findEisLoadButton(page, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    for (const frame of page.frames()) {
+      const candidates = [
+        frame.getByRole("button", { name: /load data/i }).first(),
+        frame.locator('input[value*="Load Data" i]').first(),
+        frame.getByText("Load Data", { exact: true }).first(),
+      ];
+      for (const candidate of candidates) {
+        if (await candidate.isVisible().catch(() => false)) return candidate;
+      }
+    }
+    await page.waitForTimeout(250);
+  }
+  return null;
+}
+
+async function hasVisibleEisLogin(page) {
+  if (/login\.aspx/i.test(page.url())) return true;
+  for (const frame of page.frames()) {
+    if (await frame.locator('input[type="password"]').first().isVisible().catch(() => false)) return true;
+  }
+  return false;
+}
+
+async function collectEisText(page) {
+  const texts = [];
+  for (const frame of page.frames()) {
+    const text = await frame.locator("body").innerText().catch(() => "");
+    if (text) texts.push(text);
+  }
+  return texts.join("\n");
+}
+
+function normalizeEisText(source) {
+  return String(source || "")
+    .replace(/\[(?:collapse|expand)\]\s*(?=\d+\s+BERJALAN\b)/gi, "")
+    .replace(/\b(?:collapse|expand)\s*[:\-]?\s*(?=\d+\s+BERJALAN\b)/gi, "");
+}
+
+function buildEisImportText(values) {
+  return [
+    `0 BERJALAN 0 ${values.kogol0Berjalan}`,
+    `3 BERJALAN 0 ${values.kogol3Perkantoran}`,
+    `4 BERJALAN 0 ${values.kogol4}`,
+  ].join("\n");
+}
+
+async function readEisSaldo(context, config) {
+  const timeout = Number(config.navigationTimeoutMs || 60000);
+  const page = await context.newPage();
+  page.setDefaultTimeout(timeout);
+  await page.goto(config.eisUrl, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(2000);
+
+  if (await hasVisibleEisLogin(page)) {
+    throw new Error("Sesi EIS belum login. Jalankan npm.cmd run setup-session lalu login EIS di Chrome khusus.");
+  }
+
+  let loadButton = await findEisLoadButton(page, 3000);
+  if (!loadButton) {
+    for (const menu of ["PIUTANG", "SALDO", "SALDO LANCAR"]) {
+      const item = await findVisibleText(page, menu, timeout);
+      await item.hover();
+      await page.waitForTimeout(350);
+    }
+    const currentBalance = await findVisibleText(page, "SALDO SAAT INI", timeout);
+    await currentBalance.click();
+    loadButton = await findEisLoadButton(page, timeout);
+  }
+
+  if (!loadButton) throw new Error("Tombol Load Data EIS tidak ditemukan.");
+  await loadButton.click();
+  log("Load Data EIS dijalankan.");
+
+  const deadline = Date.now() + Math.max(timeout, 120000);
+  let lastError = "Tabel saldo EIS belum terbaca.";
+  while (Date.now() < deadline) {
+    const source = await collectEisText(page);
+    const result = parseEisSaldo(normalizeEisText(source));
+    if (result.ok) {
+      log("Saldo EIS berhasil dibaca.", result.values);
+      return { page, source, values: result.values, importText: buildEisImportText(result.values) };
+    }
+    lastError = result.errors?.join(" ") || lastError;
+    await page.waitForTimeout(1000);
+  }
+
+  await page.screenshot({ path: path.join(logDir, "eis-table-not-found.png"), fullPage: false }).catch(() => {});
+  throw new Error(`Data EIS gagal dibaca: ${lastError}`);
+}
+
+async function openMonalisaReport(context, config, eisSaldo = null) {
   const page = await context.newPage();
   page.setDefaultTimeout(Number(config.navigationTimeoutMs || 60000));
   await page.goto(config.monalisaUrl, { waitUntil: "domcontentloaded" });
@@ -68,6 +180,41 @@ async function openMonalisaReport(context, config) {
   await page.evaluate(() => switchTab("saldo-rata"));
   await page.locator('[data-tab-panel="saldo-rata"]:not([hidden])').waitFor({ state: "visible" });
   await page.locator("#saldoAverageReportText").waitFor({ state: "visible" });
+
+  if (eisSaldo) {
+    const currentSaldo = await page.evaluate(() => ({
+      source: typeof state !== "undefined" ? state.saldoAkhirRataRata?.source || null : null,
+      akhir: typeof state !== "undefined" ? { ...state.saldoAkhirRataRata?.akhir } : null,
+    }));
+    if (shouldRolloverSaldo(currentSaldo.source, new Date(), config.timezone || "Asia/Jakarta")) {
+      await page.locator("#useEndingAsBeginningButton").click();
+      await page.waitForFunction((expected) => {
+        const awal = typeof state !== "undefined" ? state.saldoAkhirRataRata?.awal : null;
+        return awal && Object.entries(expected).every(([key, value]) => Number(awal[key]) === Number(value));
+      }, currentSaldo.akhir);
+      log("Saldo Akhir hari sebelumnya dijadikan Saldo Awal hari ini.");
+    }
+
+    await page.locator("#saldoEisPasteInput").fill(eisSaldo.importText);
+    await page.locator("#parseSaldoEisButton").click();
+    await page.waitForFunction((expected) => {
+      const values = typeof state !== "undefined" ? state.eisSaldoPreview?.values : null;
+      return values
+        && Number(values.kogol0Berjalan) === Number(expected.kogol0Berjalan)
+        && Number(values.kogol3Perkantoran) === Number(expected.kogol3Perkantoran)
+        && Number(values.kogol4) === Number(expected.kogol4);
+    }, eisSaldo.values);
+    await page.locator("#applySaldoEisButton:enabled").click();
+    await page.waitForFunction((expected) => {
+      const saldo = typeof state !== "undefined" ? state.saldoAkhirRataRata : null;
+      return saldo?.source?.importedAt
+        && Number(saldo.akhir?.kogol0Berjalan) === Number(expected.kogol0Berjalan)
+        && Number(saldo.akhir?.kogol3Perkantoran) === Number(expected.kogol3Perkantoran)
+        && Number(saldo.akhir?.kogol4) === Number(expected.kogol4);
+    }, eisSaldo.values);
+    await page.waitForTimeout(3000);
+    log("Saldo EIS diterapkan otomatis ke MONALISA.", eisSaldo.values);
+  }
 
   const payload = await page.evaluate(() => ({
     report: document.querySelector("#saldoAverageReportText")?.value || "",
@@ -230,6 +377,7 @@ async function run() {
   const config = loadConfig();
   const sendRequested = args.has("--send") || (!args.has("--dry-run") && config.sendMode === "send");
   const force = args.has("--force");
+  const eisOnly = args.has("--eis-only");
   const ledger = readJson(ledgerPath, { sent: [], attempts: [] });
   let context;
 
@@ -241,14 +389,25 @@ async function run() {
       args: ["--start-maximized"],
     });
 
+    let eisSaldo = null;
+    if (config.eisAutoImport) {
+      log("Mengambil Saldo Saat Ini dari EIS.", { url: config.eisUrl });
+      eisSaldo = await readEisSaldo(context, config);
+    }
+
     log("Membaca laporan MONALISA.");
-    const monalisa = await openMonalisaReport(context, config);
+    const monalisa = await openMonalisaReport(context, config, eisSaldo);
     const validation = validateReport({
       report: monalisa.report,
       source: monalisa.source,
       timezone: config.timezone || "Asia/Jakarta",
     });
     if (!validation.ok) throw new Error(`Laporan ditolak: ${validation.errors.join(" ")}`);
+    if (eisOnly) {
+      log("Uji otomatisasi EIS selesai. Saldo Akhir MONALISA sudah diperbarui tanpa mengirim WhatsApp.", validation.values);
+      await waitForOperator("Periksa nilai Saldo Akhir di MONALISA. Tekan ENTER untuk menutup Chrome...");
+      return;
+    }
     if (!force && hasSentForDate(ledger, validation.dateKey)) {
       throw new Error(`Laporan ${validation.dateKey} sudah pernah terkirim. Gunakan --force hanya setelah pemeriksaan manual.`);
     }
