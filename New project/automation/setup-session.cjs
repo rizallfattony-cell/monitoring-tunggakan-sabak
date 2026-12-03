@@ -1,0 +1,29 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const readline = require("node:readline");
+const { chromium } = require("playwright-core");
+
+const root = __dirname;
+const config = JSON.parse(fs.readFileSync(path.join(root, "config.json"), "utf8"));
+const profileDir = path.join(root, ".profile");
+
+(async () => {
+  const context = await chromium.launchPersistentContext(profileDir, {
+    executablePath: config.chromePath,
+    headless: false,
+    viewport: null,
+    args: ["--start-maximized"],
+  });
+  await context.newPage().then((page) => page.goto(config.monalisaUrl));
+  await context.newPage().then((page) => page.goto("https://web.whatsapp.com/"));
+  console.log("\nLogin ke MONALISA dan WhatsApp Web pada jendela Chrome khusus ini.");
+  console.log("Setelah keduanya siap, kembali ke terminal lalu tekan ENTER.\n");
+  const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+  await new Promise((resolve) => prompt.question("Tekan ENTER untuk menyimpan sesi dan menutup Chrome...", resolve));
+  prompt.close();
+  await context.close();
+})().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+

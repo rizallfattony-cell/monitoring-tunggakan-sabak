@@ -1,0 +1,195 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const readline = require("node:readline");
+const { chromium } = require("playwright-core");
+const { hasSentForDate, validateReport } = require("./report-utils.cjs");
+
+const root = __dirname;
+const configPath = path.join(root, "config.json");
+const dataDir = path.join(root, ".data");
+const profileDir = path.join(root, ".profile");
+const logDir = path.join(root, "logs");
+const ledgerPath = path.join(dataDir, "send-ledger.json");
+const args = new Set(process.argv.slice(2));
+
+function ensureDirectory(directory) {
+  fs.mkdirSync(directory, { recursive: true });
+}
+
+function readJson(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return fallback;
+    throw error;
+  }
+}
+
+function writeJson(file, value) {
+  ensureDirectory(path.dirname(file));
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+function log(message, details) {
+  const line = `[${new Date().toISOString()}] ${message}${details ? ` ${JSON.stringify(details)}` : ""}`;
+  console.log(line);
+  ensureDirectory(logDir);
+  fs.appendFileSync(path.join(logDir, "agent.log"), `${line}\n`, "utf8");
+}
+
+function loadConfig() {
+  if (!fs.existsSync(configPath)) {
+    throw new Error("config.json belum ada. Jalankan setup-agent.ps1 terlebih dahulu.");
+  }
+  const config = readJson(configPath, {});
+  if (!config.monalisaUrl) throw new Error("monalisaUrl belum diatur.");
+  if (!config.whatsappGroupName || /GANTI DENGAN/i.test(config.whatsappGroupName)) {
+    throw new Error("whatsappGroupName belum diatur di config.json.");
+  }
+  if (!fs.existsSync(config.chromePath)) throw new Error(`Chrome tidak ditemukan: ${config.chromePath}`);
+  return config;
+}
+
+async function waitForOperator(message) {
+  if (!process.stdin.isTTY) return;
+  const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+  await new Promise((resolve) => prompt.question(message, resolve));
+  prompt.close();
+}
+
+async function openMonalisaReport(context, config) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(Number(config.navigationTimeoutMs || 60000));
+  await page.goto(config.monalisaUrl, { waitUntil: "domcontentloaded" });
+  await page.locator("#authSessionLoader").waitFor({ state: "hidden", timeout: Number(config.navigationTimeoutMs || 60000) }).catch(() => {});
+
+  if (await page.locator("#authGate:not([hidden])").count()) {
+    throw new Error("Sesi MONALISA belum login. Jalankan npm run setup-session.");
+  }
+
+  const tab = page.locator('[data-tab="saldo-rata"]');
+  await tab.waitFor({ state: "visible" });
+  await tab.click();
+  await page.locator("#saldoAverageReportText").waitFor({ state: "visible" });
+
+  const payload = await page.evaluate(() => ({
+    report: document.querySelector("#saldoAverageReportText")?.value || "",
+    source: typeof state !== "undefined" ? state.saldoAkhirRataRata?.source || null : null,
+  }));
+  return { page, ...payload };
+}
+
+async function findWhatsappSearch(page, timeout) {
+  const candidates = [
+    page.getByRole("textbox", { name: /search/i }).first(),
+    page.locator('[contenteditable="true"][data-tab="3"]').first(),
+    page.locator('[contenteditable="true"][role="textbox"]').first(),
+  ];
+  for (const candidate of candidates) {
+    try {
+      await candidate.waitFor({ state: "visible", timeout });
+      return candidate;
+    } catch (error) {
+      // Try the next known WhatsApp Web selector.
+    }
+  }
+  throw new Error("Kolom pencarian WhatsApp tidak ditemukan. Periksa sesi WhatsApp Web.");
+}
+
+async function prepareWhatsappMessage(context, config, report) {
+  const timeout = Number(config.navigationTimeoutMs || 60000);
+  const page = await context.newPage();
+  page.setDefaultTimeout(timeout);
+  await page.goto("https://web.whatsapp.com/", { waitUntil: "domcontentloaded" });
+  const search = await findWhatsappSearch(page, timeout);
+  await search.click();
+  await search.fill(config.whatsappGroupName);
+
+  const exactGroup = page.locator(`span[title=${JSON.stringify(config.whatsappGroupName)}]`).first();
+  await exactGroup.waitFor({ state: "visible", timeout });
+  await exactGroup.click();
+
+  const composer = page.locator('footer [contenteditable="true"][role="textbox"], footer [contenteditable="true"]').last();
+  await composer.waitFor({ state: "visible", timeout });
+  await composer.click();
+  await composer.fill(report);
+  return { page, composer };
+}
+
+async function clickSend(page, timeout) {
+  const sendButton = page.getByRole("button", { name: /send/i }).last();
+  if (await sendButton.isVisible().catch(() => false)) {
+    await sendButton.click();
+    return;
+  }
+  const iconButton = page.locator('[data-icon="send"]').last();
+  await iconButton.waitFor({ state: "visible", timeout });
+  await iconButton.click();
+}
+
+async function run() {
+  const config = loadConfig();
+  const sendRequested = args.has("--send") || (!args.has("--dry-run") && config.sendMode === "send");
+  const force = args.has("--force");
+  const ledger = readJson(ledgerPath, { sent: [], attempts: [] });
+  let context;
+
+  try {
+    context = await chromium.launchPersistentContext(profileDir, {
+      executablePath: config.chromePath,
+      headless: false,
+      viewport: null,
+      args: ["--start-maximized"],
+    });
+
+    log("Membaca laporan MONALISA.");
+    const monalisa = await openMonalisaReport(context, config);
+    const validation = validateReport({
+      report: monalisa.report,
+      source: monalisa.source,
+      timezone: config.timezone || "Asia/Jakarta",
+    });
+    if (!validation.ok) throw new Error(`Laporan ditolak: ${validation.errors.join(" ")}`);
+    if (!force && hasSentForDate(ledger, validation.dateKey)) {
+      throw new Error(`Laporan ${validation.dateKey} sudah pernah terkirim. Gunakan --force hanya setelah pemeriksaan manual.`);
+    }
+
+    log("Menyiapkan grup WhatsApp.", { group: config.whatsappGroupName, mode: sendRequested ? "send" : "dry-run" });
+    const whatsapp = await prepareWhatsappMessage(context, config, monalisa.report);
+    const attempt = {
+      dateKey: validation.dateKey,
+      reportHash: validation.hash,
+      group: config.whatsappGroupName,
+      attemptedAt: new Date().toISOString(),
+      status: sendRequested ? "pending" : "dry-run",
+    };
+    ledger.attempts.push(attempt);
+    writeJson(ledgerPath, ledger);
+
+    if (!sendRequested) {
+      await whatsapp.page.screenshot({ path: path.join(logDir, `dry-run-${validation.dateKey}.png`), fullPage: false });
+      log("Simulasi selesai. Pesan sudah berada di kolom chat dan belum dikirim.");
+      await waitForOperator("Periksa grup dan isi laporan. Tekan ENTER untuk menutup Chrome tanpa mengirim...");
+      return;
+    }
+
+    await clickSend(whatsapp.page, Number(config.navigationTimeoutMs || 60000));
+    await whatsapp.page.waitForFunction(() => {
+      const composer = document.querySelector('footer [contenteditable="true"][role="textbox"], footer [contenteditable="true"]');
+      return !composer || !composer.textContent.trim();
+    }, null, { timeout: 15000 });
+    attempt.status = "sent";
+    attempt.sentAt = new Date().toISOString();
+    ledger.sent.push({ ...attempt });
+    writeJson(ledgerPath, ledger);
+    log("Laporan berhasil dikirim.", { dateKey: validation.dateKey, group: config.whatsappGroupName });
+  } catch (error) {
+    log("Agent gagal.", { error: error.message });
+    process.exitCode = 1;
+  } finally {
+    await context?.close();
+  }
+}
+
+run();
+

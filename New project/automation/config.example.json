@@ -1,0 +1,10 @@
+{
+  "monalisaUrl": "https://monalisa-superweb.vercel.app",
+  "whatsappGroupName": "GANTI DENGAN NAMA GRUP UJI",
+  "timezone": "Asia/Jakarta",
+  "scheduleTime": "16:15",
+  "chromePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "navigationTimeoutMs": 60000,
+  "sendMode": "dry-run"
+}
+
