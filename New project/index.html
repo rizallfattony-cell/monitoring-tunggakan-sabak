@@ -910,9 +910,57 @@
         <div class="section-head">
           <div>
             <p class="eyebrow">Laporan Harian</p>
-            <p>Copy saldo di EIS Lalu Paste kan sesuai kolom.</p>
+            <p>Ambil RPPTL Kogol 0, 3, dan 4 dari laporan Saldo Saat Ini EIS.</p>
           </div>
         </div>
+
+        <section class="saldo-eis-import" aria-labelledby="saldoEisImportTitle">
+          <div class="saldo-eis-import-head">
+            <div>
+              <span class="upload-label">Uji manual</span>
+              <h2 id="saldoEisImportTitle">Ambil Saldo dari EIS</h2>
+              <p>Salin tabel hasil EIS, lalu tempel di bawah. Akun EIS tidak disimpan oleh MONALISA.</p>
+            </div>
+            <span class="saldo-eis-status-badge" id="saldoEisStatusBadge">Belum diuji</span>
+          </div>
+
+          <div class="saldo-eis-import-layout">
+            <div class="saldo-eis-paste-panel">
+              <label for="saldoEisPasteInput">Data tabel EIS</label>
+              <textarea id="saldoEisPasteInput" rows="7" spellcheck="false" placeholder="Tempel tabel REKAP SALDO KINI dari EIS di sini..."></textarea>
+              <div class="saldo-eis-actions">
+                <button class="button primary" id="parseSaldoEisButton" type="button">
+                  <i data-lucide="scan-search" aria-hidden="true"></i>
+                  Baca Data EIS
+                </button>
+                <button class="button secondary" id="resetSaldoEisButton" type="button">Kosongkan</button>
+              </div>
+            </div>
+
+            <div class="saldo-eis-preview-panel">
+              <div class="saldo-eis-preview-grid">
+                <div class="saldo-eis-preview-item">
+                  <span>Kogol 0 · RPPTL</span>
+                  <strong id="saldoEisKogol0">Belum dibaca</strong>
+                </div>
+                <div class="saldo-eis-preview-item">
+                  <span>Kogol 3 · RPPTL</span>
+                  <strong id="saldoEisKogol3">Belum dibaca</strong>
+                </div>
+                <div class="saldo-eis-preview-item">
+                  <span>Kogol 4 · RPPTL</span>
+                  <strong id="saldoEisKogol4">Belum dibaca</strong>
+                </div>
+              </div>
+              <p class="saldo-eis-rule">Kogol 3 dimasukkan ke Perkantoran. Kogol 0 Tunggakan dan Kogol 3 PJU sementara diisi Rp 0.</p>
+              <button class="button primary saldo-eis-apply" id="applySaldoEisButton" type="button" disabled>
+                <i data-lucide="arrow-down-to-line" aria-hidden="true"></i>
+                Gunakan sebagai Saldo Akhir
+              </button>
+            </div>
+          </div>
+          <p class="saldo-eis-message" id="saldoEisMessage" role="status" aria-live="polite">Tempel hasil tabel EIS untuk memulai pengujian.</p>
+        </section>
 
         <section class="saldo-average-grid">
           <article class="saldo-average-panel">
@@ -970,7 +1018,13 @@
               <span class="upload-label">Format WhatsApp</span>
               <h2>Laporan Harian</h2>
             </div>
-            <button class="button primary" id="copySaldoAverageButton" type="button">Copy Laporan</button>
+            <div class="saldo-report-actions">
+              <button class="button secondary" id="testSaldoWhatsAppButton" type="button">
+                <i data-lucide="message-circle" aria-hidden="true"></i>
+                Uji WhatsApp
+              </button>
+              <button class="button primary" id="copySaldoAverageButton" type="button">Copy Laporan</button>
+            </div>
           </div>
           <textarea id="saldoAverageReportText" readonly rows="17" spellcheck="false"></textarea>
           <p class="auto-note" id="saldoAverageCopyStatus">Angka boleh diketik pakai koma, titik, atau tanpa pemisah.</p>
@@ -1432,6 +1486,7 @@
     <script src="./debt-performance.js?v=20261031-daily-performance-v5"></script>
     <script src="./kogol-dashboard.js?v=20261122-donut-percent-v4"></script>
     <script src="./kogol0-detail.js?v=20261125-maximize-v11"></script>
-    <script src="./app.js?v=20261202-dashboard-split-v14"></script>
+    <script src="./eis-saldo-parser.js?v=20261203-manual-import-v1"></script>
+    <script src="./app.js?v=20261203-eis-manual-test-v15"></script>
   </body>
 </html>

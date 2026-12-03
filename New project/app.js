@@ -114,6 +114,7 @@ const state = {
   petugasRows: [],
   mobileMenuUnlocked: false,
   mobileMenuPendingTab: "",
+  eisSaldoPreview: null,
 };
 
 const els = {
@@ -238,6 +239,16 @@ const els = {
   copySaldoAverageButton: document.querySelector("#copySaldoAverageButton"),
   useEndingAsBeginningButton: document.querySelector("#useEndingAsBeginningButton"),
   saldoAverageCopyStatus: document.querySelector("#saldoAverageCopyStatus"),
+  saldoEisPasteInput: document.querySelector("#saldoEisPasteInput"),
+  parseSaldoEisButton: document.querySelector("#parseSaldoEisButton"),
+  resetSaldoEisButton: document.querySelector("#resetSaldoEisButton"),
+  applySaldoEisButton: document.querySelector("#applySaldoEisButton"),
+  saldoEisStatusBadge: document.querySelector("#saldoEisStatusBadge"),
+  saldoEisMessage: document.querySelector("#saldoEisMessage"),
+  saldoEisKogol0: document.querySelector("#saldoEisKogol0"),
+  saldoEisKogol3: document.querySelector("#saldoEisKogol3"),
+  saldoEisKogol4: document.querySelector("#saldoEisKogol4"),
+  testSaldoWhatsAppButton: document.querySelector("#testSaldoWhatsAppButton"),
   dailyMonthInput: document.querySelector("#dailyMonthInput"),
   dailyDateSelect: document.querySelector("#dailyDateSelect"),
   dailySaldoInput: document.querySelector("#dailySaldoInput"),
@@ -465,6 +476,10 @@ function attachEvents() {
   els.saldoAverageTarget?.addEventListener("input", handleSaldoAverageInput);
   els.copySaldoAverageButton?.addEventListener("click", copySaldoAverageReport);
   els.useEndingAsBeginningButton?.addEventListener("click", useEndingSaldoAsBeginning);
+  els.parseSaldoEisButton?.addEventListener("click", parseSaldoEisPaste);
+  els.resetSaldoEisButton?.addEventListener("click", resetSaldoEisImport);
+  els.applySaldoEisButton?.addEventListener("click", applySaldoEisPreview);
+  els.testSaldoWhatsAppButton?.addEventListener("click", testSaldoAverageWhatsApp);
   els.dailyMonthInput?.addEventListener("change", handleDailyMonthChange);
   els.dailyDateSelect?.addEventListener("change", handleDailyDateChange);
   els.dailySaldoInput?.addEventListener("change", handleDailySaldoUpload);
@@ -6549,6 +6564,81 @@ function saldoAverageFieldTemplate(group, field) {
 function renderSaldoAverage() {
   syncSaldoAverageInputs();
   updateSaldoAverageOutputs();
+  renderSaldoEisSource();
+}
+
+function formatSaldoEisPreview(value) {
+  return Number.isFinite(Number(value)) ? formatReportRupiah(Number(value)) : "Belum dibaca";
+}
+
+function setSaldoEisImportStatus(message, status = "idle") {
+  if (els.saldoEisMessage) els.saldoEisMessage.textContent = message;
+  if (!els.saldoEisStatusBadge) return;
+  const labels = {
+    idle: "Belum diuji",
+    ready: "Siap diterapkan",
+    success: "Sudah diterapkan",
+    error: "Periksa data",
+  };
+  els.saldoEisStatusBadge.textContent = labels[status] || labels.idle;
+  els.saldoEisStatusBadge.dataset.status = status;
+}
+
+function renderSaldoEisPreview(result) {
+  const values = result?.ok ? result.values : null;
+  if (els.saldoEisKogol0) els.saldoEisKogol0.textContent = formatSaldoEisPreview(values?.kogol0Berjalan);
+  if (els.saldoEisKogol3) els.saldoEisKogol3.textContent = formatSaldoEisPreview(values?.kogol3Perkantoran);
+  if (els.saldoEisKogol4) els.saldoEisKogol4.textContent = formatSaldoEisPreview(values?.kogol4);
+  if (els.applySaldoEisButton) els.applySaldoEisButton.disabled = !result?.ok;
+}
+
+function parseSaldoEisPaste() {
+  const parser = window.MonalisaEisSaldo;
+  if (!parser?.parse) {
+    setSaldoEisImportStatus("Parser EIS tidak dapat dimuat. Muat ulang halaman lalu coba lagi.", "error");
+    return;
+  }
+
+  const result = parser.parse(els.saldoEisPasteInput?.value || "");
+  state.eisSaldoPreview = result.ok ? result : null;
+  renderSaldoEisPreview(result);
+  if (!result.ok) {
+    setSaldoEisImportStatus(result.errors.join(" "), "error");
+    return;
+  }
+
+  setSaldoEisImportStatus("Kogol 0, 3, dan 4 berhasil dibaca. Periksa nilainya sebelum diterapkan.", "ready");
+}
+
+function resetSaldoEisImport() {
+  state.eisSaldoPreview = null;
+  if (els.saldoEisPasteInput) els.saldoEisPasteInput.value = "";
+  renderSaldoEisPreview(null);
+  setSaldoEisImportStatus("Tempel hasil tabel EIS untuk memulai pengujian.", "idle");
+}
+
+function applySaldoEisPreview() {
+  const preview = state.eisSaldoPreview;
+  if (!preview?.ok) {
+    setSaldoEisImportStatus("Baca dan validasi data EIS terlebih dahulu.", "error");
+    return;
+  }
+
+  state.saldoAkhirRataRata.akhir = { ...preview.values };
+  state.saldoAkhirRataRata.source = {
+    method: "eis-manual-paste",
+    unit: "14390",
+    importedAt: new Date().toISOString(),
+  };
+  renderSaldoAverage();
+  scheduleSaldoAverageSave();
+  setSaldoEisImportStatus("Data EIS sudah diterapkan sebagai Saldo Akhir dan disimpan sebagai draf.", "success");
+}
+
+function renderSaldoEisSource() {
+  const source = state.saldoAkhirRataRata?.source;
+  if (!source?.importedAt || state.eisSaldoPreview) return;
+  setSaldoEisImportStatus(`Impor EIS terakhir: ${formatDateTime(source.importedAt)} · Unit ${source.unit || "14390"}.`, "success");
 }
 
 function syncSaldoAverageInputs() {
@@ -6661,14 +6751,43 @@ async function copySaldoAverageReport() {
   }
 }
 
-function setSaldoAverageCopyStatus(message) {
+async function testSaldoAverageWhatsApp() {
+  const text = els.saldoAverageReportText?.value || "";
+  if (!text) {
+    setSaldoAverageCopyStatus("Laporan belum tersedia untuk diuji.", 5000);
+    return;
+  }
+
+  const report = calculateSaldoAverageReport();
+  if (report.saldoAwal <= 0) {
+    setSaldoAverageCopyStatus("Isi Saldo Awal terlebih dahulu sebelum menguji WhatsApp.", 5000);
+    return;
+  }
+  if (report.saldoAkhir <= 0) {
+    setSaldoAverageCopyStatus("Saldo Akhir belum valid. Terapkan data EIS terlebih dahulu.", 5000);
+    return;
+  }
+
+  const whatsappWindow = window.open("https://web.whatsapp.com/", "_blank", "noopener,noreferrer");
+  try {
+    await navigator.clipboard.writeText(text);
+    setSaldoAverageCopyStatus("Laporan disalin. Pilih grup uji di WhatsApp lalu paste dan kirim.", 8000);
+  } catch (error) {
+    els.saldoAverageReportText?.select();
+    document.execCommand("copy");
+    setSaldoAverageCopyStatus("Laporan disalin lewat textbox. Pilih grup uji lalu paste dan kirim.", 8000);
+  }
+  if (!whatsappWindow) setSaldoAverageCopyStatus("Popup diblokir. Izinkan popup lalu klik Uji WhatsApp lagi.", 8000);
+}
+
+function setSaldoAverageCopyStatus(message, duration = 1800) {
   if (!els.saldoAverageCopyStatus) return;
   els.saldoAverageCopyStatus.textContent = message;
   window.setTimeout(() => {
     if (els.saldoAverageCopyStatus) {
       els.saldoAverageCopyStatus.textContent = "Angka boleh diketik pakai koma, titik, atau tanpa pemisah.";
     }
-  }, 1800);
+  }, duration);
 }
 
 function scheduleSaldoAverageSave() {
@@ -6720,6 +6839,7 @@ function emptySaldoAverageState() {
     awal: emptySaldoAverageGroup(),
     akhir: emptySaldoAverageGroup(),
     target: 0,
+    source: null,
   };
 }
 
@@ -6736,6 +6856,13 @@ function normalizeSaldoAverageState(value) {
     }
   }
   normalized.target = Number(source.target || 0);
+  normalized.source = source.source && typeof source.source === "object"
+    ? {
+      method: String(source.source.method || ""),
+      unit: String(source.source.unit || "14390"),
+      importedAt: String(source.source.importedAt || ""),
+    }
+    : null;
   return normalized;
 }
 

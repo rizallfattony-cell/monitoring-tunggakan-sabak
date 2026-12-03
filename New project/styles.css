@@ -886,6 +886,170 @@ h1 {
   margin-bottom: 16px;
 }
 
+.saldo-eis-import {
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.saldo-eis-import-head,
+.saldo-eis-actions,
+.saldo-report-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.saldo-eis-import-head {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.saldo-eis-import-head h2 {
+  margin: 3px 0 2px;
+  font-size: 20px;
+}
+
+.saldo-eis-import-head p,
+.saldo-eis-rule,
+.saldo-eis-message {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.saldo-eis-status-badge {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #f5f8fa;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.saldo-eis-status-badge[data-status="ready"] {
+  border-color: #f0c44b;
+  background: #fff8df;
+  color: #8a5a00;
+}
+
+.saldo-eis-status-badge[data-status="success"] {
+  border-color: #8bd9bd;
+  background: #eafaf4;
+  color: #067453;
+}
+
+.saldo-eis-status-badge[data-status="error"] {
+  border-color: #f0a59e;
+  background: #fff0ee;
+  color: #a52b20;
+}
+
+.saldo-eis-import-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
+  gap: 16px;
+}
+
+.saldo-eis-paste-panel,
+.saldo-eis-preview-panel {
+  min-width: 0;
+}
+
+.saldo-eis-paste-panel label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.saldo-eis-paste-panel textarea {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.saldo-eis-actions {
+  margin-top: 10px;
+}
+
+.saldo-eis-actions .button,
+.saldo-report-actions .button,
+.saldo-eis-apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.saldo-eis-actions svg,
+.saldo-report-actions svg,
+.saldo-eis-apply svg {
+  width: 17px;
+  height: 17px;
+}
+
+.saldo-eis-preview-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7fafb;
+}
+
+.saldo-eis-preview-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.saldo-eis-preview-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.saldo-eis-preview-item span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.saldo-eis-preview-item strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.saldo-eis-rule {
+  margin: 10px 0;
+}
+
+.saldo-eis-apply {
+  width: 100%;
+  margin-top: auto;
+}
+
+.saldo-eis-message {
+  min-height: 20px;
+  margin-top: 10px;
+}
+
+.saldo-report-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .saldo-average-panel,
 .saldo-average-report {
   border: 1px solid var(--line);
@@ -1924,7 +2088,8 @@ tfoot td {
   .upload-grid,
   .summary-grid,
   .saldo-average-grid,
-  .saldo-target-row {
+  .saldo-target-row,
+  .saldo-eis-import-layout {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1993,8 +2158,35 @@ tfoot td {
   .upload-grid,
   .summary-grid,
   .saldo-average-grid,
-  .saldo-target-row {
+  .saldo-target-row,
+  .saldo-eis-import-layout {
     grid-template-columns: 1fr;
+  }
+
+  .saldo-eis-import-head,
+  .report-copy-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .saldo-average-head {
+    flex-direction: column;
+    padding-right: 0;
+  }
+
+  .saldo-average-head > div {
+    width: 100%;
+    padding-right: 40px;
+  }
+
+  .saldo-copy-button {
+    width: 100%;
+    margin-right: 0;
+  }
+
+  .saldo-report-actions,
+  .saldo-report-actions .button {
+    width: 100%;
   }
 
   .saldo-average-field {
