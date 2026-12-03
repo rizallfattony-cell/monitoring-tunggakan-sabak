@@ -78,21 +78,23 @@ async function openMonalisaReport(context, config) {
 
 async function findWhatsappSearch(page, timeout) {
   const candidates = [
-    page.locator('#side [contenteditable="true"][role="textbox"]').first(),
-    page.locator('#side [contenteditable="true"][data-tab="3"]').first(),
-    page.getByRole("textbox", { name: /search/i }).first(),
-    page.locator('[contenteditable="true"][data-tab="3"]').first(),
-    page.locator('[contenteditable="true"][role="textbox"]').first(),
+    { name: "side-role", locator: page.locator('#side [contenteditable="true"][role="textbox"]').first() },
+    { name: "side-tab", locator: page.locator('#side [contenteditable="true"][data-tab="3"]').first() },
+    { name: "accessible-search", locator: page.getByRole("textbox", { name: /search/i }).first() },
+    { name: "global-tab", locator: page.locator('[contenteditable="true"][data-tab="3"]').first() },
+    { name: "global-role", locator: page.locator('[contenteditable="true"][role="textbox"]').first() },
   ];
-  for (const candidate of candidates) {
-    try {
-      await candidate.waitFor({ state: "visible", timeout });
+
+  try {
+    const match = await Promise.any(candidates.map(async (candidate) => {
+      await candidate.locator.waitFor({ state: "visible", timeout });
       return candidate;
-    } catch (error) {
-      // Try the next known WhatsApp Web selector.
-    }
+    }));
+    log("Kolom pencarian WhatsApp ditemukan.", { selector: match.name });
+    return match.locator;
+  } catch (error) {
+    throw new Error("Kolom pencarian WhatsApp tidak ditemukan. Periksa sesi WhatsApp Web.");
   }
-  throw new Error("Kolom pencarian WhatsApp tidak ditemukan. Periksa sesi WhatsApp Web.");
 }
 
 async function selectWhatsappGroup(page, search, groupName, timeout) {
@@ -100,6 +102,7 @@ async function selectWhatsappGroup(page, search, groupName, timeout) {
   await search.press("Control+A").catch(() => {});
   await search.fill("");
   await search.pressSequentially(groupName, { delay: 35 });
+  log("Nama grup diketik di pencarian WhatsApp.", { group: groupName });
 
   const chatList = page.locator("#pane-side");
   await chatList.waitFor({ state: "visible", timeout });
@@ -116,6 +119,7 @@ async function selectWhatsappGroup(page, search, groupName, timeout) {
   }
 
   await exactGroup.click();
+  log("Grup WhatsApp berhasil dipilih.", { group: groupName });
 }
 
 async function prepareWhatsappMessage(context, config, report) {
