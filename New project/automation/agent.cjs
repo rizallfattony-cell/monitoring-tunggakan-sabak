@@ -194,6 +194,20 @@ function buildEisImportText(values) {
   ].join("\n");
 }
 
+async function revealEisSubmenu(page, parentText, childText, timeout) {
+  const parent = await findVisibleText(page, parentText, timeout);
+  await parent.hover();
+  await page.waitForTimeout(500);
+
+  let child = await findVisibleText(page, childText, 3000).catch(() => null);
+  if (child) return child;
+
+  await parent.click({ force: true });
+  await page.waitForTimeout(500);
+  child = await findVisibleText(page, childText, timeout);
+  return child;
+}
+
 async function readEisSaldo(context, config) {
   const timeout = Number(config.navigationTimeoutMs || 60000);
   const page = await context.newPage();
@@ -205,15 +219,15 @@ async function readEisSaldo(context, config) {
 
   let loadButton = await findEisLoadButton(page, 3000);
   if (!loadButton) {
-    for (const menu of ["PIUTANG", "SALDO", "SALDO LANCAR"]) {
-      const item = await findVisibleText(page, menu, timeout);
-      await item.hover();
-      await page.waitForTimeout(350);
-      await item.click({ force: true }).catch(() => {});
-      await page.waitForTimeout(350);
+    try {
+      await revealEisSubmenu(page, "PIUTANG", "SALDO", timeout);
+      await revealEisSubmenu(page, "SALDO", "SALDO LANCAR", timeout);
+      const currentBalance = await revealEisSubmenu(page, "SALDO LANCAR", "SALDO SAAT INI", timeout);
+      await currentBalance.click({ force: true });
+    } catch (error) {
+      await page.screenshot({ path: path.join(logDir, "eis-navigation-failed.png"), fullPage: false }).catch(() => {});
+      throw error;
     }
-    const currentBalance = await findVisibleText(page, "SALDO SAAT INI", timeout);
-    await currentBalance.click();
     loadButton = await findEisLoadButton(page, timeout);
   }
 
