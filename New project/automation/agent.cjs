@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
+const { execFileSync } = require("node:child_process");
 const { chromium } = require("playwright-core");
 const { readJsonFile } = require("./json-utils.cjs");
 const { hasSentForDate, shouldRolloverSaldo, validateReport } = require("./report-utils.cjs");
@@ -8,6 +9,7 @@ const { parse: parseEisSaldo } = require("../eis-saldo-parser.js");
 
 const root = __dirname;
 const configPath = path.join(root, "config.json");
+const eisCredentialPath = path.join(root, "eis-credential.xml");
 const dataDir = path.join(root, ".data");
 const profileDir = path.join(root, ".profile");
 const logDir = path.join(root, "logs");
@@ -98,6 +100,77 @@ async function hasVisibleEisLogin(page) {
   return false;
 }
 
+function readEisCredential() {
+  if (!fs.existsSync(eisCredentialPath)) {
+    throw new Error("Kredensial EIS belum disiapkan. Jalankan .\\setup-eis-credential.ps1.");
+  }
+  const escapedPath = eisCredentialPath.replace(/'/g, "''");
+  const script = [
+    `$credential = Import-Clixml -LiteralPath '${escapedPath}'`,
+    "$payload = [pscustomobject]@{ username = $credential.UserName; password = $credential.GetNetworkCredential().Password }",
+    "$payload | ConvertTo-Json -Compress",
+  ].join("; ");
+  const output = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  return JSON.parse(output.replace(/^\uFEFF/, "").trim());
+}
+
+async function findEisLoginForm(page) {
+  for (const frame of page.frames()) {
+    const password = frame.locator('input[type="password"]').first();
+    if (!await password.isVisible().catch(() => false)) continue;
+    const usernameCandidates = [
+      frame.locator('input[id*="user" i]').first(),
+      frame.locator('input[name*="user" i]').first(),
+      frame.locator('input[type="text"]').first(),
+    ];
+    const buttonCandidates = [
+      frame.locator('input[value*="login" i]').first(),
+      frame.getByRole("button", { name: /login|masuk/i }).first(),
+      frame.locator('input[type="submit"], button[type="submit"]').first(),
+    ];
+    let visibleUsername = null;
+    for (const candidate of usernameCandidates) {
+      if (await candidate.isVisible().catch(() => false)) {
+        visibleUsername = candidate;
+        break;
+      }
+    }
+    let visibleButton = null;
+    for (const candidate of buttonCandidates) {
+      if (await candidate.isVisible().catch(() => false)) {
+        visibleButton = candidate;
+        break;
+      }
+    }
+    if (visibleUsername && visibleButton) return { username: visibleUsername, password, button: visibleButton };
+  }
+  return null;
+}
+
+async function loginEis(page, timeout) {
+  const controls = await findEisLoginForm(page);
+  if (!controls) throw new Error("Form login EIS tidak dapat dikenali.");
+  const credential = readEisCredential();
+  await controls.username.fill(credential.username);
+  await controls.password.fill(credential.password);
+  await controls.button.click();
+
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (!await hasVisibleEisLogin(page)) {
+      await page.waitForTimeout(1500);
+      log("Login EIS otomatis berhasil.", { username: credential.username });
+      return;
+    }
+    await page.waitForTimeout(500);
+  }
+  await page.screenshot({ path: path.join(logDir, "eis-login-failed.png"), fullPage: false }).catch(() => {});
+  throw new Error("Login EIS otomatis gagal. Periksa User ID dan password melalui setup-eis-credential.ps1.");
+}
+
 async function collectEisText(page) {
   const texts = [];
   for (const frame of page.frames()) {
@@ -128,15 +201,15 @@ async function readEisSaldo(context, config) {
   await page.goto(config.eisUrl, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(2000);
 
-  if (await hasVisibleEisLogin(page)) {
-    throw new Error("Sesi EIS belum login. Jalankan npm.cmd run setup-session lalu login EIS di Chrome khusus.");
-  }
+  if (await hasVisibleEisLogin(page)) await loginEis(page, timeout);
 
   let loadButton = await findEisLoadButton(page, 3000);
   if (!loadButton) {
     for (const menu of ["PIUTANG", "SALDO", "SALDO LANCAR"]) {
       const item = await findVisibleText(page, menu, timeout);
       await item.hover();
+      await page.waitForTimeout(350);
+      await item.click({ force: true }).catch(() => {});
       await page.waitForTimeout(350);
     }
     const currentBalance = await findVisibleText(page, "SALDO SAAT INI", timeout);

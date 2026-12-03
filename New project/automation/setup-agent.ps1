@@ -2,6 +2,8 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ConfigPath = Join-Path $Root "config.json"
 $ExamplePath = Join-Path $Root "config.example.json"
+$CredentialPath = Join-Path $Root "eis-credential.xml"
+$CredentialSetup = Join-Path $Root "setup-eis-credential.ps1"
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   throw "Node.js belum terpasang. Pasang Node.js LTS terlebih dahulu."
@@ -27,6 +29,13 @@ try {
     Write-Host "Config lokal dibuat: $ConfigPath" -ForegroundColor Green
   } else {
     Write-Host "Config lokal sudah ada dan tidak ditimpa." -ForegroundColor Yellow
+  }
+
+  if (-not (Test-Path -LiteralPath $CredentialPath)) {
+    & $CredentialSetup
+    if ($LASTEXITCODE -ne 0) { throw "Setup kredensial EIS gagal (exit code $LASTEXITCODE)." }
+  } else {
+    Write-Host "Kredensial EIS terenkripsi sudah tersedia." -ForegroundColor Yellow
   }
 
   Write-Host "Membuka sesi Chrome khusus agent..." -ForegroundColor Cyan

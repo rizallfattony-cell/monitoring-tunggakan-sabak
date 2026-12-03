@@ -4,7 +4,7 @@ Agent ini berjalan hanya di PC operasional. Ia mengambil Saldo Saat Ini dari EIS
 
 ## Pengaman
 
-- Akun dan password EIS tidak disimpan di proyek.
+- User ID dan password EIS disimpan lokal sebagai `eis-credential.xml` dengan enkripsi Windows DPAPI. File hanya dapat dibuka oleh akun Windows dan laptop yang membuatnya, serta tidak masuk Git.
 - Sesi MONALISA, EIS, dan WhatsApp tersimpan di profil Chrome lokal `.profile`.
 - `config.json`, profil, log, dan ledger kirim tidak masuk Git.
 - Laporan ditolak jika Saldo Awal, target, atau saldo saat ini belum valid.
@@ -18,7 +18,8 @@ Agent ini berjalan hanya di PC operasional. Ia mengambil Saldo Saat Ini dari EIS
 3. Jalankan `Set-ExecutionPolicy -Scope Process Bypass` bila skrip lokal diblokir.
 4. Jalankan `./setup-agent.ps1`.
 5. Masukkan nama grup uji persis seperti yang tampil di WhatsApp.
-6. Login ke MONALISA, EIS, dan WhatsApp Web di jendela Chrome khusus yang dibuka agent.
+6. Masukkan User ID dan password EIS saat diminta. Password tidak tampil ketika diketik.
+7. Login ke MONALISA dan WhatsApp Web di jendela Chrome khusus yang dibuka agent. EIS akan login otomatis saat pengujian.
 
 ## Tahapan aktivasi
 
