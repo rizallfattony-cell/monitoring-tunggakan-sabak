@@ -194,16 +194,31 @@ function buildEisImportText(values) {
   ].join("\n");
 }
 
+function createEisReloginError() {
+  const error = new Error("Sesi EIS meminta login ulang.");
+  error.code = "EIS_RELOGIN_REQUIRED";
+  return error;
+}
+
+async function recoverEisLogin(page, timeout) {
+  log("Sesi EIS habis saat membuka menu. Reload dan login ulang.");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(1500);
+  if (await hasVisibleEisLogin(page)) await loginEis(page, timeout);
+}
+
 async function revealEisSubmenu(page, parentText, childText, timeout) {
   const parent = await findVisibleText(page, parentText, timeout);
   await parent.hover();
   await page.waitForTimeout(500);
+  if (await hasVisibleEisLogin(page)) throw createEisReloginError();
 
   let child = await findVisibleText(page, childText, 3000).catch(() => null);
   if (child) return child;
 
   await parent.click({ force: true });
   await page.waitForTimeout(500);
+  if (await hasVisibleEisLogin(page)) throw createEisReloginError();
   child = await findVisibleText(page, childText, timeout);
   return child;
 }
@@ -218,17 +233,24 @@ async function readEisSaldo(context, config) {
   if (await hasVisibleEisLogin(page)) await loginEis(page, timeout);
 
   let loadButton = await findEisLoadButton(page, 3000);
-  if (!loadButton) {
+  for (let attempt = 1; !loadButton && attempt <= 3; attempt += 1) {
     try {
+      if (await hasVisibleEisLogin(page)) await recoverEisLogin(page, timeout);
       await revealEisSubmenu(page, "PIUTANG", "SALDO", timeout);
       await revealEisSubmenu(page, "SALDO", "SALDO LANCAR", timeout);
       const currentBalance = await revealEisSubmenu(page, "SALDO LANCAR", "SALDO SAAT INI", timeout);
       await currentBalance.click({ force: true });
+      await page.waitForTimeout(750);
+      if (await hasVisibleEisLogin(page)) throw createEisReloginError();
+      loadButton = await findEisLoadButton(page, timeout);
     } catch (error) {
+      if (error.code === "EIS_RELOGIN_REQUIRED" && attempt < 3) {
+        await recoverEisLogin(page, timeout);
+        continue;
+      }
       await page.screenshot({ path: path.join(logDir, "eis-navigation-failed.png"), fullPage: false }).catch(() => {});
       throw error;
     }
-    loadButton = await findEisLoadButton(page, timeout);
   }
 
   if (!loadButton) throw new Error("Tombol Load Data EIS tidak ditemukan.");
