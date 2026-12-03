@@ -2,9 +2,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 const { chromium } = require("playwright-core");
+const { readJsonFile } = require("./json-utils.cjs");
 
 const root = __dirname;
-const config = JSON.parse(fs.readFileSync(path.join(root, "config.json"), "utf8"));
+const config = readJsonFile(path.join(root, "config.json"));
 const profileDir = path.join(root, ".profile");
 
 (async () => {

@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 const { chromium } = require("playwright-core");
+const { readJsonFile } = require("./json-utils.cjs");
 const { hasSentForDate, validateReport } = require("./report-utils.cjs");
 
 const root = __dirname;
@@ -17,12 +18,7 @@ function ensureDirectory(directory) {
 }
 
 function readJson(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT") return fallback;
-    throw error;
-  }
+  return readJsonFile(file, fallback);
 }
 
 function writeJson(file, value) {
