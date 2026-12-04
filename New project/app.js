@@ -148,13 +148,13 @@ const els = {
   lpbDashboardRefresh: document.querySelector("#lpbDashboardRefresh"),
   lpbOverviewPanel: document.querySelector("#lpbOverviewPanel"),
   lpbOverviewStatus: document.querySelector("#lpbOverviewStatus"),
-  lpbOverviewChart: document.querySelector("#lpbOverviewChart"),
   lpbOverviewRealization: document.querySelector("#lpbOverviewRealization"),
   lpbOverviewRealizationDetail: document.querySelector("#lpbOverviewRealizationDetail"),
   lpbOverviewTarget: document.querySelector("#lpbOverviewTarget"),
   lpbOverviewRemaining: document.querySelector("#lpbOverviewRemaining"),
-  lpbOverviewPaceStatus: document.querySelector("#lpbOverviewPaceStatus"),
-  lpbOverviewPaceLegend: document.querySelector("#lpbOverviewPaceLegend"),
+  lpbOverviewPercent: document.querySelector("#lpbOverviewPercent"),
+  lpbOverviewPercentBar: document.querySelector("#lpbOverviewPercentBar"),
+  lpbOverviewPercentageCard: document.querySelector("#lpbOverviewPercentageCard"),
   searchInput: document.querySelector("#searchInput"),
   sortSelect: document.querySelector("#sortSelect"),
   exportButton: document.querySelector("#exportButton"),
@@ -3440,7 +3440,7 @@ function calculateLpbTotals(rows, dates) {
 }
 
 function renderLpbOverview() {
-  if (!els.lpbOverviewChart) return;
+  if (!els.lpbOverviewPercent) return;
   const month = state.kogolDashboard.selectedMonth;
   const latestDate = (state.lpbMonitoring.latestRows || [])
     .map((row) => row.readDate).filter(isIsoDate).sort().at(-1) || "";
@@ -3451,28 +3451,16 @@ function renderLpbOverview() {
   const available = Boolean(data && target);
   const percent = available ? (realization / target) * 100 : 0;
   const label = available ? `${new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 }).format(percent)}%` : "-";
-  const day = available ? Number(latestDate.slice(8, 10)) : 0;
-  const daysInMonth = available ? new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate() : 0;
-  const idealPercent = available ? day * 100 / daysInMonth : 0;
-  const idealCount = available ? Math.round(target * day / daysInMonth) : 0;
   const progress = Math.max(0, Math.min(100, percent));
-  const numberLabel = available ? new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 }).format(percent) : "-";
-  els.lpbOverviewChart.innerHTML = `<div class="lpb-big-number"><strong>${numberLabel}</strong>${available ? "<span>%</span>" : ""}</div>
-    <div class="lpb-progress-track" aria-hidden="true"><i style="width:${progress}%"></i></div>`;
-  els.lpbOverviewChart.setAttribute("aria-label", available
-    ? `Realisasi LPB ${label}, ${formatNumber(realization)} dari ${formatNumber(target)} IDPEL; pace ideal ${formatNumber(idealCount)} IDPEL`
-    : "Realisasi LPB belum tersedia untuk bulan ini");
   els.lpbOverviewRealization.textContent = available ? formatNumber(realization) : "-";
-  els.lpbOverviewRealizationDetail.textContent = available ? `IDPEL selesai - ${label}` : "IDPEL selesai";
+  els.lpbOverviewRealizationDetail.textContent = available ? "IDPEL telah selesai" : "IDPEL selesai";
   els.lpbOverviewTarget.textContent = available ? formatNumber(target) : "-";
   els.lpbOverviewRemaining.textContent = available ? formatNumber(Math.max(0, target - realization)) : "-";
-  els.lpbOverviewPaceStatus.textContent = available
-    ? realization < idealCount ? `Tertinggal sekitar ${formatNumber(idealCount - realization)} IDPEL dari pace` : "Sesuai atau di atas pace"
-    : "Menunggu data LPB";
-  els.lpbOverviewPaceStatus.classList.toggle("is-on-track", available && realization >= idealCount);
-  els.lpbOverviewPaceLegend.textContent = available
-    ? `Per hari ke-${day}, pace ideal ${new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 }).format(idealPercent)}% atau ${formatNumber(idealCount)} IDPEL`
-    : "Target ideal sesuai tanggal data terbaru.";
+  els.lpbOverviewPercent.textContent = label;
+  els.lpbOverviewPercentBar.style.width = `${progress}%`;
+  els.lpbOverviewPercentageCard.setAttribute("aria-label", available
+    ? `Persentase realisasi LPB ${label}`
+    : "Persentase realisasi LPB belum tersedia");
   if (!latestDate) {
     els.lpbOverviewStatus.textContent = "Upload LPB bulan terbaru untuk melihat realisasi.";
   } else if (!sameMonth) {

@@ -296,16 +296,16 @@ fs.mkdirSync(qa, { recursive: true });
     assert.equal(await page.locator('#lpbOverviewRealization').innerText(), '2');
     assert.equal(await page.locator('#lpbOverviewTarget').innerText(), '17');
     assert.equal(await page.locator('#lpbOverviewRemaining').innerText(), '15');
-    assert.match(await page.locator('#lpbOverviewChart').innerText(), /11,8\s*%/);
-    assert.equal(await page.locator('#lpbOverviewChart .lpb-progress-track').count(), 1);
-    assert.match(await page.locator('#lpbOverviewPaceStatus').innerText(), /9 IDPEL/);
-    assert.match(await page.locator('#lpbOverviewPaceLegend').innerText(), /hari ke-20.*11 IDPEL/);
+    assert.equal(await page.locator('#lpbOverviewPercent').innerText(), '11,8%');
+    assert.equal(await page.locator('.lpb-overview-facts > .lpb-overview-metric').count(), 4);
+    assert.ok(Math.abs(await page.locator('#lpbOverviewPercentBar').evaluate((element) => parseFloat(element.style.width)) - 11.7647) < 0.01);
     assert.match(await page.locator('#lpbOverviewStatus').innerText(), /20 Oktober 2026/);
     await page.evaluate(() => { state.kogolDashboard.selectedMonth = '2026-11'; renderLpbOverview(); });
     assert.equal(await page.locator('#lpbOverviewRealization').innerText(), '-');
-    assert.match(await page.locator('#lpbOverviewPaceStatus').innerText(), /Menunggu data LPB/);
+    assert.equal(await page.locator('#lpbOverviewPercent').innerText(), '-');
     assert.match(await page.locator('#lpbOverviewStatus').innerText(), /Belum ada data LPB/);
     await page.evaluate(() => { state.kogolDashboard.selectedMonth = '2026-10'; renderLpbOverview(); });
+    await page.locator('.lpb-overview').screenshot({ path: path.join(qa, 'lpb-dashboard-desktop.png') });
 
     await page.evaluate(() => {
       const rows = Array.from({ length: 30 }, (_, index) => ({

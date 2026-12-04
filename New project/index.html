@@ -469,14 +469,28 @@
                     <button class="overview-text-button" type="button" data-tab="lpb" aria-label="Buka Monitoring LPB">Lihat rincian</button>
                   </header>
                   <div class="lpb-overview-body">
-                    <div class="lpb-overview-hero">
-                      <div class="lpb-overview-chart" id="lpbOverviewChart" role="img" aria-label="Realisasi LPB belum tersedia"></div>
-                      <small><strong id="lpbOverviewRealization">-</strong> <span id="lpbOverviewRealizationDetail">IDPEL selesai</span></small>
-                    </div>
                     <div class="lpb-overview-facts">
-                      <div><span>Target bulanan</span><strong id="lpbOverviewTarget">-</strong><small>17 petugas</small></div>
-                      <div><span>Sisa target</span><strong id="lpbOverviewRemaining">-</strong><small>IDPEL menuju target</small></div>
-                      <div class="lpb-overview-pace" id="lpbOverviewPace"><span>Progres bulan</span><strong id="lpbOverviewPaceStatus">Menunggu data LPB</strong><small id="lpbOverviewPaceLegend">Target ideal sesuai tanggal data terbaru.</small></div>
+                      <div class="lpb-overview-metric is-target">
+                        <span>Target keseluruhan</span>
+                        <strong id="lpbOverviewTarget">-</strong>
+                        <small>IDPEL target bulan berjalan</small>
+                      </div>
+                      <div class="lpb-overview-metric is-realization">
+                        <span>Realisasi</span>
+                        <strong id="lpbOverviewRealization">-</strong>
+                        <small id="lpbOverviewRealizationDetail">IDPEL selesai</small>
+                      </div>
+                      <div class="lpb-overview-metric is-remaining">
+                        <span>Kurang dari target</span>
+                        <strong id="lpbOverviewRemaining">-</strong>
+                        <small>IDPEL belum terealisasi</small>
+                      </div>
+                      <div class="lpb-overview-metric is-percentage" id="lpbOverviewPercentageCard">
+                        <span>Persentase</span>
+                        <strong id="lpbOverviewPercent">-</strong>
+                        <small>Pencapaian target keseluruhan</small>
+                        <div class="lpb-percentage-track" aria-hidden="true"><i id="lpbOverviewPercentBar"></i></div>
+                      </div>
                     </div>
                   </div>
                 </section>

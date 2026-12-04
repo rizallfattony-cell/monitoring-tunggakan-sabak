@@ -1775,10 +1775,7 @@ body.mobile-menu-lock-open {
 
 .lpb-overview-body {
   padding: 22px;
-  display: grid;
-  grid-template-columns: minmax(210px, 0.85fr) minmax(0, 1.35fr);
-  align-items: stretch;
-  gap: 24px;
+  display: block;
 }
 
 .lpb-overview-hero {
@@ -1842,20 +1839,37 @@ body.mobile-menu-lock-open {
 .lpb-overview-facts {
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
 .lpb-overview-facts > div {
   min-width: 0;
-  padding: 16px 14px;
+  min-height: 156px;
+  padding: 18px 16px;
   border: 1px solid var(--pln-line);
-  border-radius: 12px;
-  background: var(--pln-subtle);
+  border-top: 3px solid var(--pln-navy);
+  border-radius: 8px;
+  background: #fff;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+}
+
+.lpb-overview-facts > div.is-realization {
+  border-top-color: var(--pln-emerald);
+  background: #f4fbf8;
+}
+
+.lpb-overview-facts > div.is-remaining {
+  border-top-color: #f0a000;
+  background: #fffaf0;
+}
+
+.lpb-overview-facts > div.is-percentage {
+  border-top-color: var(--pln-cyan);
+  background: var(--pln-cyan-soft);
 }
 
 .lpb-overview-facts span {
@@ -1868,10 +1882,26 @@ body.mobile-menu-lock-open {
 .lpb-overview-facts strong {
   color: var(--pln-navy);
   font-family: "Plus Jakarta Sans", sans-serif;
-  font-size: 22px;
+  font-size: clamp(24px, 2.2vw, 32px);
   font-weight: 800;
   line-height: 1.15;
   overflow-wrap: anywhere;
+}
+
+.lpb-overview-facts > div.is-target strong {
+  color: var(--pln-navy);
+}
+
+.lpb-overview-facts > div.is-realization strong {
+  color: var(--pln-emerald);
+}
+
+.lpb-overview-facts > div.is-remaining strong {
+  color: #a35a00;
+}
+
+.lpb-overview-facts > div.is-percentage strong {
+  color: var(--pln-cyan-hover);
 }
 
 .lpb-overview-facts small {
@@ -1880,10 +1910,21 @@ body.mobile-menu-lock-open {
   line-height: 1.35;
 }
 
-.lpb-overview-facts .lpb-overview-pace strong {
-  color: var(--pln-emerald);
-  font-family: "Inter", sans-serif;
-  font-size: 15px;
+.lpb-percentage-track {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #cbd5e1;
+}
+
+.lpb-percentage-track i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--pln-cyan-hover);
+  transition: width 240ms ease;
 }
 
 .overview-data-status {
@@ -2266,6 +2307,10 @@ body.mobile-menu-lock-open {
 
   .lpb-overview-body {
     grid-template-columns: 1fr;
+  }
+
+  .lpb-overview-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
