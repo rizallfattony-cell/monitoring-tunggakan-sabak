@@ -8,6 +8,18 @@ const root = __dirname;
 const config = readJsonFile(path.join(root, "config.json"));
 const profileDir = path.join(root, ".profile");
 
+async function openSetupPage(context, url, label) {
+  const page = await context.newPage();
+  const timeout = Number(config.navigationTimeoutMs || 60000);
+  page.setDefaultNavigationTimeout(timeout);
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout });
+  } catch (error) {
+    console.warn(`${label} belum selesai dimuat, tetapi tab tetap dibuka untuk login manual.`);
+  }
+  return page;
+}
+
 (async () => {
   const context = await chromium.launchPersistentContext(profileDir, {
     executablePath: config.chromePath,
@@ -15,9 +27,9 @@ const profileDir = path.join(root, ".profile");
     viewport: null,
     args: ["--start-maximized"],
   });
-  await context.newPage().then((page) => page.goto(config.monalisaUrl));
-  await context.newPage().then((page) => page.goto(config.eisUrl || "http://10.72.35.11/eis/default.aspx"));
-  await context.newPage().then((page) => page.goto("https://web.whatsapp.com/"));
+  await openSetupPage(context, config.monalisaUrl, "MONALISA");
+  await openSetupPage(context, config.eisUrl || "http://10.72.35.11/eis/default.aspx", "EIS");
+  await openSetupPage(context, "https://web.whatsapp.com/", "WhatsApp");
   console.log("\nLogin ke MONALISA dan WhatsApp Web pada jendela Chrome khusus ini.");
   console.log("EIS akan login otomatis memakai kredensial lokal terenkripsi saat agent berjalan.");
   console.log("Setelah MONALISA dan WhatsApp siap, kembali ke terminal lalu tekan ENTER.\n");
