@@ -482,6 +482,51 @@ async function clickSend(page, composer) {
   }
 }
 
+function getWhatsappReportMarker(report) {
+  const line = String(report || "").split(/\r?\n/).find((value) => /LAPORAN HARIAN ULP MUARA SABAK/i.test(value));
+  return String(line || "LAPORAN HARIAN ULP MUARA SABAK").replace(/\*/g, "").trim();
+}
+
+async function countWhatsappReportMessages(page, marker) {
+  return page.evaluate((text) => {
+    const countMatching = (selector) => Array.from(document.querySelectorAll(selector))
+      .filter((element) => String(element.innerText || element.textContent || "").includes(text)).length;
+    return {
+      outgoing: countMatching("#main .message-out"),
+      stamped: countMatching("#main [data-pre-plain-text]"),
+    };
+  }, marker);
+}
+
+async function confirmWhatsappSend(page, report, beforeCounts, dateKey) {
+  const marker = getWhatsappReportMarker(report);
+  try {
+    await page.waitForFunction(({ text, before }) => {
+      const countMatching = (selector) => Array.from(document.querySelectorAll(selector))
+        .filter((element) => String(element.innerText || element.textContent || "").includes(text)).length;
+      return countMatching("#main .message-out") > before.outgoing
+        || countMatching("#main [data-pre-plain-text]") > before.stamped;
+    }, { text: marker, before: beforeCounts }, { timeout: 45000 });
+
+    await page.waitForFunction((text) => {
+      const messages = Array.from(document.querySelectorAll("#main .message-out"))
+        .filter((element) => String(element.innerText || element.textContent || "").includes(text));
+      const latest = messages[messages.length - 1];
+      if (!latest) return true;
+      const acknowledged = latest.querySelector('[data-icon="msg-check"], [data-icon="msg-dblcheck"]');
+      const pending = latest.querySelector('[data-icon="msg-time"]');
+      return Boolean(acknowledged) || !pending;
+    }, marker, { timeout: 30000 }).catch(() => {});
+
+    await page.waitForTimeout(10000);
+    await page.screenshot({ path: path.join(logDir, `sent-confirmed-${dateKey}.png`), fullPage: false }).catch(() => {});
+    log("Pesan WhatsApp terlihat di percakapan dan waktu sinkronisasi selesai.");
+  } catch (error) {
+    await page.screenshot({ path: path.join(logDir, "whatsapp-send-unconfirmed.png"), fullPage: false }).catch(() => {});
+    throw new Error("Tombol kirim sudah ditekan, tetapi pesan baru tidak terkonfirmasi di percakapan WhatsApp.");
+  }
+}
+
 async function run() {
   const config = loadConfig();
   const sendRequested = args.has("--send") || (!args.has("--dry-run") && config.sendMode === "send");
@@ -540,11 +585,14 @@ async function run() {
       return;
     }
 
+    const reportMarker = getWhatsappReportMarker(monalisa.report);
+    const messagesBeforeSend = await countWhatsappReportMessages(whatsapp.page, reportMarker);
     await clickSend(whatsapp.page, whatsapp.composer);
     await whatsapp.page.waitForFunction(() => {
       const composer = document.querySelector('footer [contenteditable="true"][role="textbox"], footer [contenteditable="true"]');
       return !composer || !composer.textContent.trim();
     }, null, { timeout: 15000 });
+    await confirmWhatsappSend(whatsapp.page, monalisa.report, messagesBeforeSend, validation.dateKey);
     attempt.status = "sent";
     attempt.sentAt = new Date().toISOString();
     ledger.sent.push({ ...attempt });
