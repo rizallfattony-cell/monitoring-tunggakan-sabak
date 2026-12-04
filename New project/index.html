@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="./kogol0-detail.css?v=20261125-maximize-v11" />
     <link rel="stylesheet" href="./lpb-dashboard.css?v=20261106-dashboard-usulan-v1" />
     <link rel="stylesheet" href="./dashboard-redesign.css?v=20261113-dashboard-hero-v1" />
-    <link rel="stylesheet" href="./pln-corporate-ui.css?v=20261202-dashboard-split-v13" />
+    <link rel="stylesheet" href="./pln-corporate-ui.css?v=20261204-sidebar-rail-v14" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="./supabase-config.js"></script>
@@ -111,12 +111,15 @@
               <strong>MONALISA</strong>
               <span>Monitoring Tunggakan dan Analisis Kinerja</span>
             </div>
+            <button class="sidebar-toggle-button" id="sidebarToggleButton" type="button" aria-label="Tutup menu utama" aria-expanded="true" title="Tutup menu utama">
+              <i data-lucide="panel-left-close" aria-hidden="true"></i>
+            </button>
           </div>
           <nav class="tree-menu">
             <section class="tree-group is-open">
-              <button class="tree-parent is-active" type="button" data-tree-toggle="dashboard" aria-expanded="true">
+              <button class="tree-parent is-active" type="button" data-tree-toggle="dashboard" aria-expanded="true" aria-label="Dashboard" title="Dashboard">
                 <i class="tree-menu-icon" data-lucide="layout-dashboard" aria-hidden="true"></i>
-                Dashboard
+                <span class="tree-parent-label">Dashboard</span>
                 <i class="tree-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
               </button>
               <div class="tree-children">
@@ -125,9 +128,9 @@
               </div>
             </section>
             <section class="tree-group">
-              <button class="tree-parent" type="button" data-tree-toggle="database">
+              <button class="tree-parent" type="button" data-tree-toggle="database" aria-label="Database" title="Database">
                 <i class="tree-menu-icon" data-lucide="database" aria-hidden="true"></i>
-                Database
+                <span class="tree-parent-label">Database</span>
                 <i class="tree-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
               </button>
               <div class="tree-children">
@@ -137,9 +140,9 @@
             </section>
 
             <section class="tree-group">
-              <button class="tree-parent" type="button" data-tree-toggle="tunggakan">
+              <button class="tree-parent" type="button" data-tree-toggle="tunggakan" aria-label="Tunggakan" title="Tunggakan">
                 <i class="tree-menu-icon" data-lucide="badge-dollar-sign" aria-hidden="true"></i>
-                Tunggakan
+                <span class="tree-parent-label">Tunggakan</span>
                 <i class="tree-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
               </button>
               <div class="tree-children">
@@ -151,9 +154,9 @@
             </section>
 
             <section class="tree-group">
-              <button class="tree-parent" type="button" data-tree-toggle="lpb">
+              <button class="tree-parent" type="button" data-tree-toggle="lpb" aria-label="LPB" title="LPB">
                 <i class="tree-menu-icon" data-lucide="receipt-text" aria-hidden="true"></i>
-                LPB
+                <span class="tree-parent-label">LPB</span>
                 <i class="tree-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
               </button>
               <div class="tree-children">
@@ -162,9 +165,9 @@
             </section>
 
             <section class="tree-group is-locked" data-protected-menu="mobile">
-              <button class="tree-parent" id="mobileMenuToggle" type="button" data-tree-toggle="simontok-app" aria-expanded="false" aria-haspopup="dialog" aria-controls="mobileMenuLockModal">
+              <button class="tree-parent" id="mobileMenuToggle" type="button" data-tree-toggle="simontok-app" aria-expanded="false" aria-haspopup="dialog" aria-controls="mobileMenuLockModal" aria-label="Aplikasi Mobile" title="Aplikasi Mobile">
                 <i class="tree-menu-icon" data-lucide="smartphone" aria-hidden="true"></i>
-                Aplikasi Mobile
+                <span class="tree-parent-label">Aplikasi Mobile</span>
                 <span class="tree-parent-meta">
                   <span class="tree-lock-indicator" id="mobileMenuLockIndicator" title="Menu terkunci" aria-hidden="true"><i data-lucide="lock-keyhole"></i></span>
                   <i class="tree-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1501,6 +1504,6 @@
     <script src="./kogol-dashboard.js?v=20261122-donut-percent-v4"></script>
     <script src="./kogol0-detail.js?v=20261125-maximize-v11"></script>
     <script src="./eis-saldo-parser.js?v=20261203-pivot-markers-v2"></script>
-    <script src="./app.js?v=20261203-eis-manual-test-v15"></script>
+    <script src="./app.js?v=20261204-sidebar-rail-v16"></script>
   </body>
 </html>

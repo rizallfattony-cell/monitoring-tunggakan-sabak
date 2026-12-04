@@ -337,7 +337,7 @@ const els = {
   workspaceTabTitle: document.querySelector("#workspaceTabTitle"),
   workspaceLayout: document.querySelector(".workspace-layout"),
   menuToggleButton: document.querySelector("#menuToggleButton"),
-  collapseMenuButton: document.querySelector(".collapse-menu-button"),
+  sidebarToggleButton: document.querySelector("#sidebarToggleButton"),
   mobileMenuGroup: document.querySelector('[data-protected-menu="mobile"]'),
   mobileMenuToggle: document.querySelector("#mobileMenuToggle"),
   mobileMenuLockIndicator: document.querySelector("#mobileMenuLockIndicator"),
@@ -363,6 +363,8 @@ const kogol0DetailController = window.SimontokKogol0Detail.create({
   getState: () => state,
   getOfficerNames: () => PERFORMANCE_PARTICIPANTS,
 });
+const MAIN_MENU_STORAGE_KEY = "monalisa-sidebar-collapsed-v1";
+const MAIN_MENU_COMPACT_QUERY = "(max-width: 1040px)";
 let kogolSnapshotCache = { month: "", rows: [], loaded: false };
 const kogolDashboardController = window.SimontokKogolDashboard.create({
   getState: () => state,
@@ -443,7 +445,7 @@ function attachEvents() {
   });
   els.profileMenuButton?.addEventListener("click", toggleProfileMenu);
   els.menuToggleButton?.addEventListener("click", toggleMainMenu);
-  els.collapseMenuButton?.addEventListener("click", toggleMainMenu);
+  els.sidebarToggleButton?.addEventListener("click", toggleMainMenu);
   els.loadCloudButton.addEventListener("click", loadCloudData);
   els.saveCloudButton.addEventListener("click", saveCloudData);
   els.premiumAccessForm?.addEventListener("submit", savePremiumAccess);
@@ -540,11 +542,18 @@ function attachEvents() {
   });
   els.treeToggleButtons.forEach((button) => {
     button.addEventListener("click", () => {
+      const group = button.closest(".tree-group");
+      const expandedFromRail = !isCompactMenuViewport() && els.workspaceLayout?.classList.contains("is-menu-collapsed");
+      if (expandedFromRail) {
+        setMainMenuCollapsed(false);
+        group?.classList.add("is-open");
+        button.setAttribute("aria-expanded", "true");
+      }
       if (button === els.mobileMenuToggle && !state.mobileMenuUnlocked) {
         openMobileMenuLock();
         return;
       }
-      const group = button.closest(".tree-group");
+      if (expandedFromRail) return;
       group?.classList.toggle("is-open");
       button.setAttribute("aria-expanded", String(Boolean(group?.classList.contains("is-open"))));
     });
@@ -558,6 +567,7 @@ function attachEvents() {
       if (requestedTab === "kogol0-detail" || (requestedTab === "laporan" && state.profile?.role === "admin")) {
         openCurrentKogol0Detail({ showDashboardBack: false });
       }
+      if (isCompactMenuViewport()) setMainMenuCollapsed(true, { persist: false });
     });
   });
   initializeTableMaximizeButtons();
@@ -603,16 +613,58 @@ function initializeTableMaximizeButtons() {
   });
 }
 
+function isCompactMenuViewport() {
+  return window.matchMedia(MAIN_MENU_COMPACT_QUERY).matches;
+}
+
+function readStoredMainMenuState() {
+  try {
+    return window.localStorage.getItem(MAIN_MENU_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function setMainMenuCollapsed(collapsed, { persist = true } = {}) {
+  if (!els.workspaceLayout) return;
+  els.workspaceLayout.classList.toggle("is-menu-collapsed", collapsed);
+  els.menuToggleButton?.setAttribute("aria-expanded", String(!collapsed));
+  els.sidebarToggleButton?.setAttribute("aria-expanded", String(!collapsed));
+  const label = collapsed ? "Buka menu utama" : "Tutup menu utama";
+  if (els.menuToggleButton) els.menuToggleButton.setAttribute("aria-label", label);
+  if (els.sidebarToggleButton) {
+    els.sidebarToggleButton.setAttribute("aria-label", label);
+    els.sidebarToggleButton.title = label;
+    els.sidebarToggleButton.innerHTML = `<i data-lucide="${collapsed ? "panel-left-open" : "panel-left-close"}" aria-hidden="true"></i>`;
+    window.lucide?.createIcons({ attrs: { "stroke-width": 1.8 } });
+  }
+  if (persist && !isCompactMenuViewport()) {
+    try {
+      window.localStorage.setItem(MAIN_MENU_STORAGE_KEY, String(collapsed));
+    } catch {
+      // The layout still works when local storage is unavailable.
+    }
+  }
+}
+
 function toggleMainMenu() {
   if (!els.workspaceLayout) return;
-  const collapsed = els.workspaceLayout.classList.toggle("is-menu-collapsed");
-  els.menuToggleButton?.setAttribute("aria-expanded", String(!collapsed));
+  setMainMenuCollapsed(!els.workspaceLayout.classList.contains("is-menu-collapsed"));
 }
 
 function initializeMainMenu() {
-  if (!els.workspaceLayout || !window.matchMedia("(max-width: 680px)").matches) return;
-  els.workspaceLayout.classList.add("is-menu-collapsed");
-  els.menuToggleButton?.setAttribute("aria-expanded", "false");
+  if (!els.workspaceLayout) return;
+  const media = window.matchMedia(MAIN_MENU_COMPACT_QUERY);
+  setMainMenuCollapsed(media.matches || readStoredMainMenuState(), { persist: false });
+  let wasCompact = media.matches;
+  const syncMenuForViewport = () => {
+    const compact = media.matches;
+    if (compact === wasCompact) return;
+    wasCompact = compact;
+    setMainMenuCollapsed(compact || readStoredMainMenuState(), { persist: false });
+  };
+  media.addEventListener?.("change", syncMenuForViewport);
+  window.addEventListener("resize", syncMenuForViewport);
 }
 
 function toggleTableMaximize(section) {
