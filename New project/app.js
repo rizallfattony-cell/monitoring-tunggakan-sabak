@@ -3915,6 +3915,7 @@ async function saveLpbDraft() {
 
 function buildLpbExportRows(data) {
   const rows = [];
+  const lowestPerformerUsernames = getLpbLowestPerformerUsernames(data);
   data.groups.forEach((group) => {
     group.rows.forEach((row, index) => rows.push({
       type: "detail",
@@ -3927,11 +3928,54 @@ function buildLpbExportRows(data) {
       realization: row.realization,
       percent: row.percent,
       remaining: row.remaining,
+      lowestPerformer: lowestPerformerUsernames.has(row.username),
     }));
     rows.push({ type: "subtotal", no: "", biller: "TOTAL", coordinator: "", ...group.totals });
   });
   rows.push({ type: "grand", no: "", biller: "TOTAL", coordinator: "", ...data.totals });
   return rows;
+}
+
+function getLpbExportCellStyle(row, column) {
+  const detail = row.type === "detail";
+  const achieved = detail && Number(row.percent || 0) >= 1;
+  const lowestPerformer = detail && Boolean(row.lowestPerformer);
+  const emptyDaily = detail && Boolean(column.date) && !Number(row.daily?.[column.date] || 0);
+  let fill = row.type === "grand" ? "#808080"
+    : row.type === "subtotal" ? "#a6a6a6"
+      : lowestPerformer ? "#fee2e2"
+        : achieved ? "#e2f0d9" : "#ffffff";
+  let color = row.type === "grand" ? "#ffffff" : lowestPerformer ? "#991b1b" : "#111111";
+  let progress = 0;
+  let progressFill = "";
+
+  if (detail && column.key === "coordinator") {
+    fill = "#ffffff";
+    color = "#111111";
+  } else if (emptyDaily) {
+    fill = "#fecaca";
+    color = "#991b1b";
+  } else if (detail && column.key === "percent") {
+    if (achieved) {
+      fill = "#00b050";
+      color = "#ffffff";
+    } else if (lowestPerformer) {
+      fill = "#fecaca";
+      color = "#991b1b";
+    } else {
+      fill = "#ffffff";
+      progress = Math.max(0, Math.min(1, Number(row.percent || 0)));
+      progressFill = "#63be7b";
+    }
+  }
+
+  return {
+    fill,
+    color,
+    progress,
+    progressFill,
+    bold: row.type !== "detail" || ["biller", "realization", "percent", "remaining"].includes(column.key),
+  };
 }
 
 function exportLpbExcel() {
@@ -3943,6 +3987,11 @@ function exportLpbExcel() {
   startProgress("Download Excel LPB", "Menyusun tabel Monitoring LPB...");
   const headers = ["NO", "BILLER", "KOORD", "TARGET BULANAN", ...data.dates.map((date) => Number(date.slice(-2))), "REALISASI", "%", "KURANG"];
   const exportRows = buildLpbExportRows(data);
+  const exportColumns = [
+    { key: "no" }, { key: "biller" }, { key: "coordinator" }, { key: "target" },
+    ...data.dates.map((date) => ({ key: date, date })),
+    { key: "realization" }, { key: "percent" }, { key: "remaining" },
+  ];
   const matrix = [
     ["MONITORING LPB ULP SABAK"],
     [formatLpbReportDate(data.endDate)],
@@ -3985,22 +4034,20 @@ function exportLpbExcel() {
       const ref = XLSX.utils.encode_cell({ r: row, c: col });
       if (!worksheet[ref]) worksheet[ref] = { t: "s", v: "" };
       const exportRow = exportRows[row - 4];
+      const cellStyle = exportRow ? getLpbExportCellStyle(exportRow, exportColumns[col]) : null;
       const fill = row <= 1 ? "FFFFFFFF"
         : row === 3 ? "FF92D050"
-          : exportRow?.type === "grand" ? "FF808080"
-            : exportRow?.type === "subtotal" ? "FFA6A6A6"
-              : exportRow?.type === "detail" && exportRow.percent >= 1 ? "FFE2F0D9" : "FFFFFFFF";
-      const achievedPercentCell = exportRow?.type === "detail" && exportRow.percent >= 1 && col === headers.length - 2;
+          : `FF${(cellStyle?.fill || "#ffffff").slice(1).toUpperCase()}`;
       worksheet[ref].s = {
         ...(worksheet[ref].s || {}),
         font: {
           name: "Arial",
           sz: row <= 1 ? 14 : 10,
-          bold: row <= 3 || exportRow?.type !== "detail" || achievedPercentCell,
-          color: achievedPercentCell ? { rgb: "FFFFFFFF" } : undefined,
+          bold: row <= 3 || Boolean(cellStyle?.bold),
+          color: cellStyle ? { rgb: `FF${cellStyle.color.slice(1).toUpperCase()}` } : undefined,
         },
         alignment: { horizontal: col === 1 ? "left" : "center", vertical: "center", wrapText: true },
-        fill: { fgColor: { rgb: achievedPercentCell ? "FF00B050" : fill } },
+        fill: { fgColor: { rgb: fill } },
       };
     }
   }
@@ -4056,16 +4103,14 @@ function exportLpbJpg() {
   ctx.fillText(formatLpbReportDate(data.endDate), width / 2, 52);
   let x = margin;
   columns.forEach((column) => {
-    drawCell(ctx, x, titleHeight, column.width, headerHeight, column.label, { fill: "#92d050", bold: true, align: "center" });
+    drawCell(ctx, x, titleHeight, column.width, headerHeight, column.label, {
+      fill: "#92d050", bold: true, align: "center", borderColor: "#111111", fontSize: 12,
+    });
     x += column.width;
   });
   let y = titleHeight + headerHeight;
   rows.forEach((row) => {
     x = margin;
-    const achieved = row.type === "detail" && Number(row.percent || 0) >= 1;
-    const fill = row.type === "grand" ? "#808080"
-      : row.type === "subtotal" ? "#a6a6a6"
-        : achieved ? "#e2f0d9" : "#ffffff";
     columns.forEach((column) => {
       let value = row[column.key];
       if (column.date) value = row.daily?.[column.date] || "";
@@ -4078,12 +4123,12 @@ function exportLpbJpg() {
       const cellHeight = column.key === "coordinator" && row.coordinatorSpan
         ? rowHeight * row.coordinatorSpan
         : rowHeight;
-      const cellFill = column.key === "percent" && achieved ? "#00b050" : fill;
+      const cellStyle = getLpbExportCellStyle(row, column);
       drawCell(ctx, x, y, column.width, cellHeight, value ?? "", {
-        fill: cellFill,
-        bold: row.type !== "detail" || column.key === "biller",
-        color: column.key === "percent" && achieved ? "#ffffff" : "#111111",
+        ...cellStyle,
         align: column.align,
+        borderColor: "#111111",
+        fontSize: 12,
       });
       x += column.width;
     });
@@ -4915,11 +4960,15 @@ function exportReportJpg() {
 function drawCell(ctx, x, y, width, height, value, options = {}) {
   ctx.fillStyle = options.fill || "#ffffff";
   ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = "#cfdbe5";
+  if (options.progressFill && options.progress > 0) {
+    ctx.fillStyle = options.progressFill;
+    ctx.fillRect(x, y, width * Math.max(0, Math.min(1, options.progress)), height);
+  }
+  ctx.strokeStyle = options.borderColor || "#cfdbe5";
   ctx.lineWidth = 1;
   ctx.strokeRect(x, y, width, height);
   ctx.fillStyle = options.color || (options.danger ? "#c1121f" : "#10202f");
-  ctx.font = `${options.bold ? "700" : "400"} 14px Arial`;
+  ctx.font = `${options.bold ? "700" : "400"} ${options.fontSize || 14}px Arial`;
   ctx.textBaseline = "middle";
   const text = String(value ?? "");
   const align = options.align || "left";

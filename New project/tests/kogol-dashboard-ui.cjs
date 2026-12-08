@@ -398,6 +398,37 @@ fs.mkdirSync(qa, { recursive: true });
     assert.equal(await page.locator('#lpbTableBody tr.lpb-low-performer').first().evaluate((element) => getComputedStyle(element.querySelector('.lpb-realization-cell')).backgroundColor), 'rgb(254, 226, 226)');
     assert.equal(await page.locator('#lpbTableBody td.lpb-empty-daily').first().evaluate((element) => getComputedStyle(element).backgroundColor), 'rgb(254, 202, 202)');
     await page.locator('.lpb-table-section').screenshot({ path: path.join(qa, 'lpb-low-performance-desktop.png') });
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const data = getLpbReportData();
+        const rows = buildLpbExportRows(data);
+        const low = rows.find((row) => row.type === 'detail' && row.biller === 'ADRI');
+        const normal = rows.find((row) => row.type === 'detail' && row.biller === 'DEDI YANTO');
+        return {
+          lowRealization: getLpbExportCellStyle(low, { key: 'realization' }),
+          lowEmptyDaily: getLpbExportCellStyle(low, { key: '2026-10-01', date: '2026-10-01' }),
+          coordinator: getLpbExportCellStyle(low, { key: 'coordinator' }),
+          normalPercent: getLpbExportCellStyle(normal, { key: 'percent' }),
+          subtotal: getLpbExportCellStyle(rows.find((row) => row.type === 'subtotal'), { key: 'realization' }),
+          grand: getLpbExportCellStyle(rows.find((row) => row.type === 'grand'), { key: 'realization' }),
+        };
+      }),
+      {
+        lowRealization: { fill: '#fee2e2', color: '#991b1b', progress: 0, progressFill: '', bold: true },
+        lowEmptyDaily: { fill: '#fecaca', color: '#991b1b', progress: 0, progressFill: '', bold: false },
+        coordinator: { fill: '#ffffff', color: '#111111', progress: 0, progressFill: '', bold: false },
+        normalPercent: { fill: '#ffffff', color: '#111111', progress: 0.2, progressFill: '#63be7b', bold: true },
+        subtotal: { fill: '#a6a6a6', color: '#111111', progress: 0, progressFill: '', bold: true },
+        grand: { fill: '#808080', color: '#ffffff', progress: 0, progressFill: '', bold: true },
+      },
+      'Aturan warna ekspor JPG sama dengan tabel LPB di web',
+    );
+    const lpbJpgDownloadPromise = page.waitForEvent('download');
+    await page.evaluate(() => exportLpbJpg());
+    const lpbJpgDownload = await lpbJpgDownloadPromise;
+    const lpbJpgPath = path.join(qa, 'lpb-download-matches-web.jpg');
+    await lpbJpgDownload.saveAs(lpbJpgPath);
+    assert.ok(fs.statSync(lpbJpgPath).size > 10000, 'JPG Monitoring LPB berhasil dibuat');
 
     assert.deepEqual(
       await page.evaluate(() => normalizeLpbLatestRows([
