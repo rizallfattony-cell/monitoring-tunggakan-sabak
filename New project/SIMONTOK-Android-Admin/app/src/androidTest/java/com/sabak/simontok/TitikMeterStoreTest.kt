@@ -84,4 +84,36 @@ class TitikMeterStoreTest {
         assertEquals(0, store.summary(owner).pendingCount)
         photo.delete()
     }
+
+    @Test
+    fun workOrdersAreSortedByKolokThenSortNumber() {
+        val owner = "14390.PETUGAS"
+        store.replaceWorkOrders(owner, listOf(
+            workOrder(id = "c-2", kolok = "C", sortNo = 2),
+            workOrder(id = "a-5", kolok = "A", sortNo = 5),
+            workOrder(id = "a-2", kolok = "A", sortNo = 2),
+            workOrder(id = "a-empty", kolok = "A", sortNo = 0)
+        ))
+
+        assertEquals(
+            listOf("a-2", "a-5", "a-empty", "c-2"),
+            store.activeWorkOrders(owner).map(TitikMeterWorkOrder::id)
+        )
+    }
+
+    private fun workOrder(id: String, kolok: String, sortNo: Int) = TitikMeterWorkOrder(
+        id = id,
+        projectId = "titik-meter",
+        projectCode = kolok,
+        projectName = "Titik Meter",
+        workOrderNumber = "WO-$id",
+        meterNumber = id,
+        idpel = id,
+        customerName = "Pelanggan $id",
+        address = "Alamat $id",
+        status = "assigned",
+        scheduledDate = "",
+        updatedAt = "2026-12-08T08:00:00Z",
+        sortNo = sortNo
+    )
 }

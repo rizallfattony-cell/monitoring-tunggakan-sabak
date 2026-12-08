@@ -164,7 +164,11 @@ internal class TitikMeterStore(
     fun activeWorkOrders(username: String): List<TitikMeterWorkOrder> = readableDatabase.rawQuery(
         """SELECT * FROM work_orders
             WHERE owner=? AND status NOT IN ('completed','cancelled')
-            ORDER BY CASE WHEN scheduled_date='' THEN 1 ELSE 0 END,scheduled_date,id""".trimIndent(),
+            ORDER BY UPPER(project_code),
+                CASE WHEN sort_no<=0 THEN 1 ELSE 0 END,
+                sort_no,
+                work_order_number,
+                id""".trimIndent(),
         arrayOf(owner(username))
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.toWorkOrder()) } }
 

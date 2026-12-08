@@ -633,7 +633,7 @@ class SupabaseApi {
                 TitikMeterWorkOrder(
                     id = item.getString("id"),
                     projectId = "titik-meter",
-                    projectCode = item.optString("meter").ifBlank { "TITIK METER" },
+                    projectCode = item.optString("meter"),
                     projectName = "Titik Meter",
                     workOrderNumber = "WO-${item.optLong("number").toString().padStart(5, '0')}",
                     meterNumber = item.optString("idpel"),
