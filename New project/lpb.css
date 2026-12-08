@@ -181,6 +181,20 @@
   background: #00b050;
 }
 
+.lpb-low-performer td:not(.lpb-coordinator) {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.lpb-low-performer .lpb-percent {
+  background: #fecaca;
+}
+
+.lpb-table td.lpb-empty-daily {
+  background-color: #fecaca;
+  color: #991b1b;
+}
+
 .lpb-subtotal-row td {
   background: #a6a6a6;
   font-weight: 800;

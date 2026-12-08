@@ -333,6 +333,33 @@ fs.mkdirSync(qa, { recursive: true });
     await page.evaluate(() => { state.kogolDashboard.selectedMonth = '2026-10'; renderLpbOverview(); });
     await page.locator('.lpb-overview').screenshot({ path: path.join(qa, 'lpb-dashboard-desktop.png') });
 
+    const lpbPetugasCount = await page.evaluate(() => LPB_PETUGAS.length);
+    await page.evaluate(() => {
+      const latestRows = LPB_PETUGAS.flatMap((petugas, petugasIndex) => (
+        Array.from({ length: petugasIndex + 1 }, (_, rowIndex) => ({
+          idpel: `${petugasIndex + 1}${String(rowIndex + 1).padStart(11, '0')}`,
+          readDate: '2026-10-02',
+          username: petugas.username,
+        }))
+      ));
+      state.lpbMonitoring = normalizeLpbMonitoringState({
+        previousIds: [], targetPerBiller: 20,
+        startDate: '2026-10-01', endDate: '2026-10-02', latestRows,
+      });
+      switchTab('lpb');
+    });
+    assert.equal(await page.locator('#lpbTableBody tr.lpb-low-performer').count(), 3, 'Tepat tiga realisasi LPB terendah diberi warna merah');
+    assert.deepEqual(
+      await page.locator('#lpbTableBody tr.lpb-low-performer .lpb-biller').allInnerTexts(),
+      ['ADRI', 'ANANG RIDWAN', 'CECEP HIDAYAT'],
+      'Peringkat terendah dihitung dari total realisasi seluruh petugas',
+    );
+    assert.equal(await page.locator('#lpbTableBody td.lpb-empty-daily').count(), lpbPetugasCount, 'Sel realisasi harian kosong diberi warna merah');
+    assert.equal(await page.locator('#lpbTableBody tr.lpb-subtotal-row td.lpb-empty-daily, #lpbTableBody tr.lpb-grand-total-row td.lpb-empty-daily').count(), 0, 'Baris total tidak ikut ditandai sebagai realisasi harian kosong');
+    assert.equal(await page.locator('#lpbTableBody tr.lpb-low-performer').first().evaluate((element) => getComputedStyle(element.querySelector('.lpb-realization-cell')).backgroundColor), 'rgb(254, 226, 226)');
+    assert.equal(await page.locator('#lpbTableBody td.lpb-empty-daily').first().evaluate((element) => getComputedStyle(element).backgroundColor), 'rgb(254, 202, 202)');
+    await page.locator('.lpb-table-section').screenshot({ path: path.join(qa, 'lpb-low-performance-desktop.png') });
+
     await page.evaluate(() => {
       const rows = Array.from({ length: 30 }, (_, index) => ({
         petugas: index < 15 ? 'ADRI' : 'AMRIZAL',

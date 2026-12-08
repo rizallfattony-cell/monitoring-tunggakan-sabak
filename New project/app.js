@@ -3491,6 +3491,17 @@ function calculateLpbTotals(rows, dates) {
   return { daily, target, realization, percent: target ? realization / target : 0, remaining: target - realization };
 }
 
+function getLpbLowestPerformerUsernames(data, limit = 3) {
+  return new Set(data.groups
+    .flatMap((group) => group.rows)
+    .sort((left, right) => (
+      left.realization - right.realization
+      || left.biller.localeCompare(right.biller, "id")
+    ))
+    .slice(0, limit)
+    .map((row) => row.username));
+}
+
 function renderLpbOverview() {
   if (!els.lpbOverviewPercent) return;
   const month = state.kogolDashboard.selectedMonth;
@@ -3547,17 +3558,20 @@ function renderLpbMonitoring() {
     updateLpbUploadStatuses();
     return;
   }
+  const lowestPerformerUsernames = getLpbLowestPerformerUsernames(data);
   let body = "";
   data.groups.forEach((group) => {
     group.rows.forEach((row, index) => {
       const achieved = row.percent >= 1;
-      body += `<tr class="${achieved ? "lpb-achieved-row" : ""}">
+      const lowestPerformer = lowestPerformerUsernames.has(row.username);
+      const rowClasses = [achieved ? "lpb-achieved-row" : "", lowestPerformer ? "lpb-low-performer" : ""].filter(Boolean).join(" ");
+      body += `<tr class="${rowClasses}">
         <td>${index + 1}</td>
         <td class="lpb-biller">${escapeHtml(row.biller)}</td>
         ${index === 0 ? `<td class="lpb-coordinator" rowspan="${group.rows.length}">${escapeHtml(group.coordinator)}</td>` : ""}
         <td class="lpb-number">${formatNumber(row.target)}</td>
-        ${data.dates.map((date) => `<td class="lpb-number">${row.daily[date] ? formatNumber(row.daily[date]) : ""}</td>`).join("")}
-        <td class="lpb-number"><strong>${formatNumber(row.realization)}</strong></td>
+        ${data.dates.map((date) => `<td class="lpb-number${row.daily[date] ? "" : " lpb-empty-daily"}"${row.daily[date] ? "" : ' title="Belum ada realisasi harian"'}>${row.daily[date] ? formatNumber(row.daily[date]) : ""}</td>`).join("")}
+        <td class="lpb-number lpb-realization-cell"${lowestPerformer ? ' title="Tiga realisasi terendah"' : ""}><strong>${formatNumber(row.realization)}</strong></td>
         <td class="lpb-percent${achieved ? " is-achieved" : ""}" style="--lpb-progress:${Math.min(100, Math.round(row.percent * 100))}%">${Math.round(row.percent * 100)}%</td>
         <td class="lpb-number"><strong>${formatNumber(row.remaining)}</strong></td>
       </tr>`;
