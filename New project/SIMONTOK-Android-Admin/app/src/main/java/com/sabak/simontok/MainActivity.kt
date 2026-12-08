@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.ListAlt
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Person
@@ -181,6 +182,7 @@ class MainActivity : ComponentActivity() {
         val premiumStatusStore = PremiumStatusStore(this)
         val customerScrollStore = CustomerScrollStore(this)
         val deviceStore = DeviceStore(this)
+        val titikMeterStore = TitikMeterStore(this)
         val printer = BluetoothReceiptPrinter(this)
         val api = SupabaseApi()
 
@@ -196,6 +198,7 @@ class MainActivity : ComponentActivity() {
                         premiumStatusStore = premiumStatusStore,
                         customerScrollStore = customerScrollStore,
                         deviceStore = deviceStore,
+                        titikMeterStore = titikMeterStore,
                         printer = printer,
                         requestBluetoothPermissions = { requestBluetoothPermissions() }
                     )
@@ -365,6 +368,7 @@ private fun SimontokApp(
     premiumStatusStore: PremiumStatusStore,
     customerScrollStore: CustomerScrollStore,
     deviceStore: DeviceStore,
+    titikMeterStore: TitikMeterStore,
     printer: BluetoothReceiptPrinter,
     requestBluetoothPermissions: () -> Unit
 ) {
@@ -588,6 +592,7 @@ private fun SimontokApp(
             premiumStatusStore = premiumStatusStore,
             customerScrollStore = customerScrollStore,
             deviceStore = deviceStore,
+            titikMeterStore = titikMeterStore,
             printer = printer,
             requestBluetoothPermissions = requestBluetoothPermissions,
             freshSession = { freshSessionBlocking() },
@@ -1043,6 +1048,7 @@ private fun HomeScreen(
     premiumStatusStore: PremiumStatusStore,
     customerScrollStore: CustomerScrollStore,
     deviceStore: DeviceStore,
+    titikMeterStore: TitikMeterStore,
     printer: BluetoothReceiptPrinter,
     requestBluetoothPermissions: () -> Unit,
     freshSession: () -> UserSession,
@@ -1111,6 +1117,8 @@ private fun HomeScreen(
     var showReceiptHistory by remember { mutableStateOf(false) }
     var showExportExcel by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showTitikMeter by remember { mutableStateOf(false) }
+    var titikMeterSummary by remember(username) { mutableStateOf(titikMeterStore.summary(username)) }
     var printMessage by remember { mutableStateOf<String?>(null) }
     var printerDevices by remember { mutableStateOf(printer.pairedDevices()) }
     var scanningPrinter by remember { mutableStateOf(false) }
@@ -1362,6 +1370,10 @@ private fun HomeScreen(
         Column(Modifier.fillMaxSize()) {
             when {
                 coordinatorMode && coordinatorPage == CoordinatorPage.Summary -> {
+                    TitikMeterHomeCard(
+                        summary = titikMeterSummary,
+                        onOpen = { showTitikMeter = true }
+                    )
                     CoordinatorSummaryScreen(
                         rows = allSortedRows,
                         dataUpdated = dataNotice !is DataUpdateNotice.UpdateAvailable && syncState !is SyncState.Running,
@@ -1405,6 +1417,10 @@ private fun HomeScreen(
                         onStatusClick = onRefresh
                     )
                     SyncProgressBanner(syncState)
+                    TitikMeterHomeCard(
+                        summary = titikMeterSummary,
+                        onOpen = { showTitikMeter = true }
+                    )
                     if (coordinatorMode) {
                         PetugasFilterBar(
                             options = petugasOptions,
@@ -1498,6 +1514,10 @@ private fun HomeScreen(
             isAdmin = isSuperUser(username),
             pendingPremiumCount = adminPremiumRequests.size,
             onDismiss = { showMoreMenu = false },
+            onTitikMeter = {
+                showMoreMenu = false
+                showTitikMeter = true
+            },
             onAdminPremium = {
                 showMoreMenu = false
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://monalisa-superweb.vercel.app/")))
@@ -1540,6 +1560,20 @@ private fun HomeScreen(
                     thread { runCatching { api.unregisterPushToken(accessToken, token) } }
                 }
                 onLogout()
+            }
+        )
+    }
+
+    if (showTitikMeter) {
+        TitikMeterModuleDialog(
+            username = username,
+            api = api,
+            store = titikMeterStore,
+            freshSession = freshSession,
+            onSummaryChanged = { titikMeterSummary = it },
+            onDismiss = {
+                titikMeterSummary = titikMeterStore.summary(username)
+                showTitikMeter = false
             }
         )
     }
@@ -2190,6 +2224,7 @@ private fun MoreMenuDialog(
     isAdmin: Boolean,
     pendingPremiumCount: Int,
     onDismiss: () -> Unit,
+    onTitikMeter: () -> Unit,
     onAdminPremium: () -> Unit,
     onExportExcel: () -> Unit,
     onPrinter: () -> Unit,
@@ -2208,6 +2243,11 @@ private fun MoreMenuDialog(
             ) {
                 Text("Menu", fontSize = 20.sp, fontWeight = FontWeight.Black, color = TextMain)
                 Text("Fitur tambahan aplikasi", color = TextMuted, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("LAYANAN / PROJECT", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                MoreMenuItem("Titik Meter", "Foto, GPS, dan work order lapangan", onClick = onTitikMeter) {
+                    Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = BrightTeal, modifier = Modifier.size(20.dp))
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("DATA & TOOLS", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 MoreMenuItem("Export Excel", "Download data berdasarkan KOLOK", onClick = onExportExcel) {

@@ -13,14 +13,16 @@ android {
         applicationId = "com.sabak.simontok"
         minSdk = 23
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.7.13"
+        versionCode = 24
+        versionName = "1.7.14"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "SUPABASE_URL", "\"https://qkruxwirngbiscxdyjgc.supabase.co\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"sb_publishable_EhRAUVuv6NVpzUOcId1J9w_H-gmJ6Bq\"")
         buildConfigField("String", "USERNAME_EMAIL_DOMAIN", "\"simontok.local\"")
         buildConfigField("String", "OFFLINE_SNAPSHOT_URL", "\"https://monalisa-offline-snapshot.peli-sabak-rizal-2026.workers.dev\"")
+        buildConfigField("String", "TITIK_METER_URL", "\"https://fhallhlorzhqejkycdnu.supabase.co\"")
+        buildConfigField("String", "TITIK_METER_ANON_KEY", "\"sb_publishable_nf3jkHqXBejBjnZbkrmf8g_NJvlV4Yo\"")
     }
 
     buildFeatures {

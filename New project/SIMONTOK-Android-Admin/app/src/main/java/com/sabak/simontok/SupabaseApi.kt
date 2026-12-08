@@ -6,6 +6,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -608,6 +609,107 @@ class SupabaseApi {
                 standAwal = item.optString("stand_awal"),
                 standAkhir = item.optString("stand_akhir")
             )
+        }
+    }
+
+    internal fun fetchTitikMeterWorkOrders(accessToken: String): List<TitikMeterWorkOrder> {
+        val payload = JSONObject().put("action", "mobileOrders").toString()
+        val request = Request.Builder()
+            .url("${BuildConfig.TITIK_METER_URL}/functions/v1/operations")
+            .addHeader("apikey", BuildConfig.TITIK_METER_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .addHeader("x-simontok-version", appVersionHeader)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            val serverError = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
+            if (response.code == 401 && serverError == "Masuk kembali.") throw SessionExpiredException()
+            if (!response.isSuccessful) throw IOException(serverError.ifBlank { "WO Titik Meter belum dapat dimuat." })
+            val array = JSONObject(body).optJSONArray("orders") ?: JSONArray()
+            return List(array.length()) { index ->
+                val item = array.getJSONObject(index)
+                TitikMeterWorkOrder(
+                    id = item.getString("id"),
+                    projectId = "titik-meter",
+                    projectCode = item.optString("meter").ifBlank { "TITIK METER" },
+                    projectName = "Titik Meter",
+                    workOrderNumber = "WO-${item.optLong("number").toString().padStart(5, '0')}",
+                    meterNumber = item.optString("idpel"),
+                    idpel = item.optString("idpel"),
+                    customerName = item.optString("name"),
+                    address = item.optString("address"),
+                    status = item.optString("status", "assigned"),
+                    scheduledDate = "",
+                    updatedAt = item.optString("created_at"),
+                    version = item.optInt("version", 1),
+                    sortNo = item.optInt("sort_no", 0),
+                    reason = item.optString("reason")
+                )
+            }
+        }
+    }
+
+    internal fun uploadTitikMeterPhoto(
+        accessToken: String,
+        capture: TitikMeterCapture,
+        workOrder: TitikMeterWorkOrder,
+        kind: String,
+        bytes: ByteArray
+    ) {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("wo", capture.workOrderId)
+            .addFormDataPart("submission", capture.id)
+            .addFormDataPart("kind", kind)
+            .addFormDataPart("version", workOrder.version.toString())
+            .addFormDataPart("captured", capture.capturedAt)
+            .addFormDataPart("file", "$kind.jpg", bytes.toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        val request = Request.Builder()
+            .url("${BuildConfig.TITIK_METER_URL}/functions/v1/operations")
+            .addHeader("apikey", BuildConfig.TITIK_METER_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .addHeader("x-simontok-version", appVersionHeader)
+            .post(body)
+            .build()
+        client.newCall(request).execute().use { response ->
+            val responseBody = response.body?.string().orEmpty()
+            val serverError = runCatching { JSONObject(responseBody).optString("error") }.getOrNull().orEmpty()
+            if (response.code == 401 && serverError == "Masuk kembali.") throw SessionExpiredException()
+            if (!response.isSuccessful) throw IOException(serverError.ifBlank { "Foto Titik Meter belum dapat diunggah." })
+        }
+    }
+
+    internal fun submitTitikMeterCapture(accessToken: String, capture: TitikMeterCapture, workOrder: TitikMeterWorkOrder) {
+        val payload = JSONObject()
+            .put("action", "mobileSubmit")
+            .put("wo", capture.workOrderId)
+            .put("submission", capture.id)
+            .put("version", workOrder.version)
+            .put("point", JSONObject()
+                .put("lat", capture.latitude)
+                .put("lng", capture.longitude)
+                .put("accuracy", capture.accuracy)
+                .put("captured", capture.capturedAt)
+                .put("locked", capture.lockedAt)
+                .put("ageMs", capture.ageMs)
+                .put("precise", capture.precise)
+                .put("mock", capture.mock))
+            .toString()
+        val request = Request.Builder()
+            .url("${BuildConfig.TITIK_METER_URL}/functions/v1/operations")
+            .addHeader("apikey", BuildConfig.TITIK_METER_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .addHeader("x-simontok-version", appVersionHeader)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val responseBody = response.body?.string().orEmpty()
+            val serverError = runCatching { JSONObject(responseBody).optString("error") }.getOrNull().orEmpty()
+            if (response.code == 401 && serverError == "Masuk kembali.") throw SessionExpiredException()
+            if (!response.isSuccessful) throw IOException(serverError.ifBlank { "Hasil Titik Meter belum dapat disimpan." })
         }
     }
 
