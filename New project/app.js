@@ -117,6 +117,12 @@ const state = {
   eisSaldoPreview: null,
 };
 
+let lpbActiveView = "table";
+let lpbMapFilter = "all";
+let lpbCoordinateMapInstance = null;
+let lpbCoordinateLayer = null;
+let lpbCoordinateMarkers = new Map();
+
 const els = {
   appShell: document.querySelector("#appShell"),
   authSessionLoader: document.querySelector("#authSessionLoader"),
@@ -297,6 +303,18 @@ const els = {
   lpbTableDate: document.querySelector("#lpbTableDate"),
   lpbTableHead: document.querySelector("#lpbTableHead"),
   lpbTableBody: document.querySelector("#lpbTableBody"),
+  lpbViewButtons: [...document.querySelectorAll("[data-lpb-view]")],
+  lpbViewPanels: [...document.querySelectorAll("[data-lpb-view-panel]")],
+  lpbMapFilterButtons: [...document.querySelectorAll("[data-lpb-map-filter]")],
+  lpbCoordinateMap: document.querySelector("#lpbCoordinateMap"),
+  lpbCoordinateMapEmpty: document.querySelector("#lpbCoordinateMapEmpty"),
+  lpbCoordinateStatus: document.querySelector("#lpbCoordinateStatus"),
+  lpbCoordinateValidCount: document.querySelector("#lpbCoordinateValidCount"),
+  lpbCoordinateUniqueCount: document.querySelector("#lpbCoordinateUniqueCount"),
+  lpbCoordinateDuplicateCount: document.querySelector("#lpbCoordinateDuplicateCount"),
+  lpbCoordinateMissingCount: document.querySelector("#lpbCoordinateMissingCount"),
+  lpbDuplicateBadge: document.querySelector("#lpbDuplicateBadge"),
+  lpbDuplicateList: document.querySelector("#lpbDuplicateList"),
   exportLpbExcelButton: document.querySelector("#exportLpbExcelButton"),
   exportLpbJpgButton: document.querySelector("#exportLpbJpgButton"),
   invoiceForm: document.querySelector("#invoiceForm"),
@@ -512,6 +530,13 @@ function attachEvents() {
   els.lpbTargetInput?.addEventListener("input", handleLpbTargetChange);
   els.exportLpbExcelButton?.addEventListener("click", exportLpbExcel);
   els.exportLpbJpgButton?.addEventListener("click", exportLpbJpg);
+  els.lpbViewButtons.forEach((button) => {
+    button.addEventListener("click", () => setLpbView(button.dataset.lpbView));
+  });
+  els.lpbMapFilterButtons.forEach((button) => {
+    button.addEventListener("click", () => setLpbMapFilter(button.dataset.lpbMapFilter));
+  });
+  els.lpbDuplicateList?.addEventListener("click", handleLpbDuplicateFocus);
   els.dailyTableBody?.addEventListener("click", handleDailyDetailClick);
   els.invoiceForm?.addEventListener("input", () => {
     updateInvoiceBatchSummary();
@@ -3238,11 +3263,16 @@ function normalizeLpbMonitoringState(value) {
   const source = value || {};
   const previousIds = [...new Set((source.previousIds || []).map(normalizeId).filter(Boolean))];
   const latestRows = (Array.isArray(source.latestRows) ? source.latestRows : [])
-    .map((row) => ({
-      idpel: normalizeId(row.idpel),
-      readDate: normalizeLpbDate(row.readDate),
-      username: cleanText(row.username).toLowerCase(),
-    }))
+    .map((row) => {
+      const coordinates = normalizeLpbCoordinatePair(row.latitude, row.longitude);
+      return {
+        idpel: normalizeId(row.idpel),
+        readDate: normalizeLpbDate(row.readDate),
+        username: cleanText(row.username).toLowerCase(),
+        latitude: coordinates?.latitude ?? null,
+        longitude: coordinates?.longitude ?? null,
+      };
+    })
     .filter((row) => row.idpel && row.readDate && row.username);
   const dates = latestRows.map((row) => row.readDate).sort();
   const minDate = dates[0] || "";
@@ -3270,6 +3300,7 @@ function normalizeLpbUploadMeta(value) {
 function initializeLpbMonitoring() {
   state.lpbMonitoring = normalizeLpbMonitoringState(state.lpbMonitoring);
   syncLpbControls();
+  setLpbView(lpbActiveView);
 }
 
 function syncLpbControls() {
@@ -3332,16 +3363,76 @@ function normalizeLpbPreviousRows(rows) {
 function normalizeLpbLatestRows(rows) {
   const byIdpel = new Map();
   rows.forEach((source) => {
+    const coordinates = extractLpbCoordinates(source);
     const row = {
       idpel: normalizeId(getValue(source, ["IDPEL", "ID PEL", "ID_PEL", "ID PELANGGAN"])),
       readDate: normalizeLpbDate(getValue(source, ["TGLBACA", "TGL BACA", "TANGGAL BACA", "TANGGAL"])),
       username: cleanText(getValue(source, ["PETUGAS", "USER", "USERNAME", "USERID"])).toLowerCase(),
+      latitude: coordinates?.latitude ?? null,
+      longitude: coordinates?.longitude ?? null,
     };
     if (!row.idpel || !row.readDate || !row.username) return;
     const current = byIdpel.get(row.idpel);
     if (!current || row.readDate > current.readDate) byIdpel.set(row.idpel, row);
   });
   return [...byIdpel.values()];
+}
+
+function extractLpbCoordinates(source) {
+  const latitude = getValue(source, [
+    "LATITUDE", "LAT", "Y", "Y COORDINATE", "Y_COORDINATE", "KOORDINAT Y", "KORDINAT Y", "LATITUDE GPS", "LATITUDE METER",
+  ], ["LATITUDE"]);
+  const longitude = getValue(source, [
+    "LONGITUDE", "LON", "LONG", "LNG", "X", "X COORDINATE", "X_COORDINATE", "KOORDINAT X", "KORDINAT X", "LONGITUDE GPS", "LONGITUDE METER",
+  ], ["LONGITUDE"]);
+  const separate = normalizeLpbCoordinatePair(latitude, longitude);
+  if (separate) return separate;
+
+  const combined = getValue(source, [
+    "KOORDINAT", "KORDINAT", "KOORDINAT GPS", "KORDINAT GPS", "COORDINATE", "COORDINATES", "GPS", "GPS COORDINATE",
+  ], ["KOORDINAT", "KORDINAT", "COORDINATE"]);
+  return parseLpbCombinedCoordinates(combined);
+}
+
+function parseLpbCombinedCoordinates(value) {
+  const text = cleanText(value);
+  if (!text) return null;
+  const values = (text.match(/[+-]?\d+(?:[.,]\d+)?/g) || [])
+    .map(normalizeLpbCoordinateNumber)
+    .filter((number) => number !== null);
+  if (values.length < 2) return null;
+  const pointSyntax = /^\s*point\s*\(/i.test(text);
+  const first = pointSyntax ? values[1] : values[0];
+  const second = pointSyntax ? values[0] : values[1];
+  const direct = normalizeLpbCoordinatePair(first, second);
+  if (direct) return direct;
+  return normalizeLpbCoordinatePair(second, first);
+}
+
+function normalizeLpbCoordinatePair(latitudeValue, longitudeValue) {
+  const latitude = normalizeLpbCoordinateNumber(latitudeValue);
+  const longitude = normalizeLpbCoordinateNumber(longitudeValue);
+  if (latitude === null || longitude === null) return null;
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  if (latitude === 0 && longitude === 0) return null;
+  return { latitude, longitude };
+}
+
+function normalizeLpbCoordinateNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  let text = cleanText(value).replace(/\s+/g, "").replace(/[^\d,+\-.]/g, "");
+  if (!text) return null;
+  const commaIndex = text.lastIndexOf(",");
+  const dotIndex = text.lastIndexOf(".");
+  if (commaIndex >= 0 && dotIndex >= 0) {
+    const decimalSeparator = commaIndex > dotIndex ? "," : ".";
+    const thousandsSeparator = decimalSeparator === "," ? /\./g : /,/g;
+    text = text.replace(thousandsSeparator, "").replace(decimalSeparator, ".");
+  } else if (commaIndex >= 0) {
+    text = text.replace(",", ".");
+  }
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
 }
 
 function normalizeLpbDate(value) {
@@ -3502,6 +3593,185 @@ function getLpbLowestPerformerUsernames(data, limit = 3) {
     .map((row) => row.username));
 }
 
+function getLpbCoordinateAnalysis(rows = state.lpbMonitoring.latestRows) {
+  const groupsByCoordinate = new Map();
+  (rows || []).forEach((row) => {
+    const coordinates = normalizeLpbCoordinatePair(row.latitude, row.longitude);
+    if (!coordinates) return;
+    const key = `${coordinates.latitude.toFixed(6)},${coordinates.longitude.toFixed(6)}`;
+    if (!groupsByCoordinate.has(key)) {
+      groupsByCoordinate.set(key, { key, ...coordinates, rows: [] });
+    }
+    groupsByCoordinate.get(key).rows.push(row);
+  });
+  const groups = [...groupsByCoordinate.values()]
+    .sort((left, right) => left.key.localeCompare(right.key));
+  const duplicateGroups = groups
+    .filter((group) => group.rows.length > 1)
+    .sort((left, right) => right.rows.length - left.rows.length || left.key.localeCompare(right.key));
+  const validCount = groups.reduce((total, group) => total + group.rows.length, 0);
+  return {
+    totalCount: (rows || []).length,
+    validCount,
+    missingCount: Math.max(0, (rows || []).length - validCount),
+    groups,
+    duplicateGroups,
+  };
+}
+
+function setLpbView(view) {
+  lpbActiveView = view === "map" ? "map" : "table";
+  els.lpbViewButtons.forEach((button) => {
+    const active = button.dataset.lpbView === lpbActiveView;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  els.lpbViewPanels.forEach((panel) => {
+    panel.hidden = panel.dataset.lpbViewPanel !== lpbActiveView;
+  });
+  if (lpbActiveView === "map") {
+    window.requestAnimationFrame(() => renderLpbCoordinateFeature());
+  } else {
+    destroyLpbCoordinateMap();
+  }
+}
+
+function setLpbMapFilter(filter) {
+  lpbMapFilter = filter === "duplicates" ? "duplicates" : "all";
+  els.lpbMapFilterButtons.forEach((button) => {
+    const active = button.dataset.lpbMapFilter === lpbMapFilter;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  if (lpbActiveView === "map") renderLpbCoordinateFeature();
+}
+
+function renderLpbCoordinateFeature() {
+  if (!els.lpbCoordinateStatus) return;
+  const analysis = getLpbCoordinateAnalysis();
+  if (els.lpbCoordinateValidCount) els.lpbCoordinateValidCount.textContent = formatNumber(analysis.validCount);
+  if (els.lpbCoordinateUniqueCount) els.lpbCoordinateUniqueCount.textContent = formatNumber(analysis.groups.length);
+  if (els.lpbCoordinateDuplicateCount) els.lpbCoordinateDuplicateCount.textContent = formatNumber(analysis.duplicateGroups.length);
+  if (els.lpbCoordinateMissingCount) els.lpbCoordinateMissingCount.textContent = formatNumber(analysis.missingCount);
+  if (els.lpbDuplicateBadge) els.lpbDuplicateBadge.textContent = formatNumber(analysis.duplicateGroups.length);
+  if (!analysis.totalCount) {
+    els.lpbCoordinateStatus.textContent = "Upload hasil LPB terbaru untuk menampilkan koordinat.";
+  } else if (!analysis.validCount) {
+    els.lpbCoordinateStatus.textContent = "Data LPB terbaru belum memiliki koordinat yang dapat dibaca.";
+  } else {
+    const duplicateText = analysis.duplicateGroups.length
+      ? `${formatNumber(analysis.duplicateGroups.length)} titik identik ditemukan.`
+      : "Tidak ada titik identik.";
+    els.lpbCoordinateStatus.textContent = `${formatNumber(analysis.validCount)} dari ${formatNumber(analysis.totalCount)} IDPEL memiliki koordinat. ${duplicateText}`;
+  }
+  renderLpbDuplicateList(analysis.duplicateGroups);
+  if (lpbActiveView === "map") renderLpbCoordinateMap(analysis);
+}
+
+function renderLpbDuplicateList(groups) {
+  if (!els.lpbDuplicateList) return;
+  if (!groups.length) {
+    els.lpbDuplicateList.innerHTML = '<p class="lpb-duplicate-empty">Belum ada koordinat identik.</p>';
+    return;
+  }
+  els.lpbDuplicateList.innerHTML = groups.slice(0, 100).map((group) => {
+    const customers = group.rows.slice(0, 8).map((row) => {
+      const petugas = LPB_PETUGAS.find((item) => item.username.toLowerCase() === row.username);
+      const label = petugas?.biller || row.username.toUpperCase();
+      return `<li><strong>${escapeHtml(row.idpel)}</strong><span>${escapeHtml(label)}</span></li>`;
+    }).join("");
+    const remainder = group.rows.length > 8 ? `<p>+${formatNumber(group.rows.length - 8)} IDPEL lainnya</p>` : "";
+    return `<article class="lpb-duplicate-item">
+      <header>
+        <div><strong>${escapeHtml(group.key)}</strong><span>${formatNumber(group.rows.length)} IDPEL</span></div>
+        <button type="button" data-lpb-coordinate-key="${escapeHtml(group.key)}" title="Fokus ke titik ini" aria-label="Fokus ke koordinat ${escapeHtml(group.key)}"><i data-lucide="locate-fixed" aria-hidden="true"></i></button>
+      </header>
+      <ul>${customers}</ul>
+      ${remainder}
+    </article>`;
+  }).join("");
+  window.lucide?.createIcons();
+}
+
+function renderLpbCoordinateMap(analysis) {
+  if (!els.lpbCoordinateMap || !els.lpbCoordinateMapEmpty) return;
+  const groups = lpbMapFilter === "duplicates" ? analysis.duplicateGroups : analysis.groups;
+  destroyLpbCoordinateMap();
+  if (!window.L) {
+    showLpbMapEmpty("Peta tidak dapat dimuat. Data koordinat dan deteksi titik identik tetap tersedia.");
+    return;
+  }
+  if (!groups.length) {
+    const message = lpbMapFilter === "duplicates"
+      ? "Tidak ada koordinat identik pada data LPB terbaru."
+      : "Belum ada koordinat yang dapat dipetakan.";
+    showLpbMapEmpty(message);
+    return;
+  }
+  els.lpbCoordinateMapEmpty.hidden = true;
+  lpbCoordinateMapInstance = window.L.map(els.lpbCoordinateMap, {
+    preferCanvas: true,
+    zoomControl: true,
+  });
+  window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  }).addTo(lpbCoordinateMapInstance);
+  lpbCoordinateLayer = window.L.layerGroup().addTo(lpbCoordinateMapInstance);
+  lpbCoordinateMarkers = new Map();
+  groups.forEach((group) => {
+    const duplicate = group.rows.length > 1;
+    const marker = window.L.circleMarker([group.latitude, group.longitude], {
+      radius: duplicate ? 8 : 5,
+      color: duplicate ? "#b91c1c" : "#047a86",
+      weight: duplicate ? 2.5 : 1.5,
+      fillColor: duplicate ? "#ef4444" : "#14b8a6",
+      fillOpacity: 0.82,
+    });
+    marker.bindPopup(buildLpbCoordinatePopup(group));
+    marker.addTo(lpbCoordinateLayer);
+    lpbCoordinateMarkers.set(group.key, marker);
+  });
+  if (groups.length === 1) {
+    lpbCoordinateMapInstance.setView([groups[0].latitude, groups[0].longitude], 16);
+  } else {
+    const bounds = window.L.latLngBounds(groups.map((group) => [group.latitude, group.longitude]));
+    lpbCoordinateMapInstance.fitBounds(bounds, { padding: [28, 28], maxZoom: 16 });
+  }
+  window.setTimeout(() => lpbCoordinateMapInstance?.invalidateSize(), 50);
+}
+
+function buildLpbCoordinatePopup(group) {
+  const customers = group.rows.slice(0, 8).map((row) => `<li>${escapeHtml(row.idpel)}</li>`).join("");
+  const remainder = group.rows.length > 8 ? `<p>+${formatNumber(group.rows.length - 8)} IDPEL lainnya</p>` : "";
+  return `<div class="lpb-map-popup"><strong>${group.rows.length > 1 ? "Koordinat identik" : "Lokasi LPB"}</strong><span>${escapeHtml(group.key)}</span><ul>${customers}</ul>${remainder}</div>`;
+}
+
+function showLpbMapEmpty(message) {
+  if (!els.lpbCoordinateMapEmpty) return;
+  els.lpbCoordinateMapEmpty.textContent = message;
+  els.lpbCoordinateMapEmpty.hidden = false;
+}
+
+function destroyLpbCoordinateMap() {
+  if (lpbCoordinateMapInstance) lpbCoordinateMapInstance.remove();
+  lpbCoordinateMapInstance = null;
+  lpbCoordinateLayer = null;
+  lpbCoordinateMarkers = new Map();
+  if (els.lpbCoordinateMap) els.lpbCoordinateMap.innerHTML = "";
+}
+
+function handleLpbDuplicateFocus(event) {
+  const button = event.target.closest("[data-lpb-coordinate-key]");
+  if (!button || !lpbCoordinateMapInstance) return;
+  const key = button.dataset.lpbCoordinateKey;
+  const marker = lpbCoordinateMarkers.get(key);
+  const group = getLpbCoordinateAnalysis().groups.find((item) => item.key === key);
+  if (!marker || !group) return;
+  lpbCoordinateMapInstance.setView([group.latitude, group.longitude], 18);
+  marker.openPopup();
+}
+
 function renderLpbOverview() {
   if (!els.lpbOverviewPercent) return;
   const month = state.kogolDashboard.selectedMonth;
@@ -3545,6 +3815,7 @@ function renderLpbMonitoring() {
   if (els.lpbDuplicateCount) els.lpbDuplicateCount.textContent = formatNumber(data.duplicateCount);
   if (els.lpbEligibleCount) els.lpbEligibleCount.textContent = formatNumber(data.eligibleCount);
   if (els.lpbTableDate) els.lpbTableDate.textContent = formatLpbReportDate(data.endDate);
+  renderLpbCoordinateFeature();
   const fixedColumns = 7;
   els.lpbTableHead.innerHTML = `
     <tr>

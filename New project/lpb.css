@@ -95,6 +95,329 @@
   line-height: 1.45;
 }
 
+.lpb-view-switch,
+.lpb-map-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #b9cde2;
+  border-radius: 6px;
+  background: #edf4f8;
+}
+
+.lpb-view-button,
+.lpb-map-filter button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #36566b;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lpb-view-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.lpb-view-button.is-active,
+.lpb-map-filter button.is-active {
+  background: #fff;
+  color: #006c76;
+  box-shadow: 0 1px 3px rgb(15 45 62 / 16%);
+}
+
+.lpb-coordinate-section {
+  margin-bottom: 14px;
+  padding: 18px;
+  border: 1px solid #c9d8e3;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(22 56 72 / 7%);
+}
+
+.lpb-coordinate-head,
+.lpb-duplicate-panel > header,
+.lpb-duplicate-item > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lpb-coordinate-head h2 {
+  margin: 3px 0 4px;
+  font-size: 20px;
+}
+
+.lpb-coordinate-head p,
+.lpb-duplicate-panel header p {
+  margin: 0;
+  color: #607487;
+  font-size: 13px;
+}
+
+.lpb-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  color: #52677a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.lpb-map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lpb-map-legend i {
+  width: 10px;
+  height: 10px;
+  border: 2px solid #047a86;
+  border-radius: 50%;
+  background: #14b8a6;
+}
+
+.lpb-map-legend i.is-duplicate {
+  border-color: #b91c1c;
+  background: #ef4444;
+}
+
+.lpb-coordinate-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(130px, 1fr));
+  gap: 8px;
+  margin: 16px 0 12px;
+}
+
+.lpb-coordinate-stats > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 12px;
+  border: 1px solid #d4e0e8;
+  border-radius: 5px;
+  background: #f7fafc;
+}
+
+.lpb-coordinate-stats span {
+  color: #607487;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.lpb-coordinate-stats strong {
+  color: #062f45;
+  font-size: 21px;
+}
+
+.lpb-coordinate-stats .is-alert {
+  border-color: #fecaca;
+  background: #fff7f7;
+}
+
+.lpb-coordinate-stats .is-alert strong {
+  color: #b91c1c;
+}
+
+.lpb-coordinate-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+.lpb-coordinate-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 0.85fr);
+  min-height: 430px;
+  border: 1px solid #c8d7e1;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.lpb-map-frame {
+  position: relative;
+  min-width: 0;
+  min-height: 430px;
+  background: #e9f4f5;
+}
+
+.lpb-coordinate-map {
+  width: 100%;
+  height: 100%;
+  min-height: 430px;
+  background: #e9f4f5;
+}
+
+.lpb-coordinate-map img {
+  max-width: none;
+}
+
+.lpb-map-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #eef6f7;
+  color: #52677a;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.lpb-map-empty[hidden] {
+  display: none;
+}
+
+.lpb-duplicate-panel {
+  min-width: 0;
+  border-left: 1px solid #c8d7e1;
+  background: #f8fbfc;
+}
+
+.lpb-duplicate-panel > header {
+  padding: 14px;
+  border-bottom: 1px solid #d7e2e9;
+  background: #fff;
+}
+
+.lpb-duplicate-panel h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+}
+
+.lpb-duplicate-panel > header > strong {
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.lpb-duplicate-list {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  max-height: 366px;
+  padding: 10px;
+  overflow: auto;
+}
+
+.lpb-duplicate-empty {
+  margin: 0;
+  padding: 22px 12px;
+  color: #607487;
+  text-align: center;
+  font-size: 13px;
+}
+
+.lpb-duplicate-item {
+  padding: 10px;
+  border: 1px solid #fecaca;
+  border-radius: 5px;
+  background: #fff;
+}
+
+.lpb-duplicate-item header > div {
+  display: grid;
+  gap: 2px;
+}
+
+.lpb-duplicate-item header strong {
+  color: #7f1d1d;
+  font-size: 12px;
+}
+
+.lpb-duplicate-item header span,
+.lpb-duplicate-item li span,
+.lpb-duplicate-item > p {
+  color: #607487;
+  font-size: 11px;
+}
+
+.lpb-duplicate-item header button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border: 1px solid #b9cde2;
+  border-radius: 4px;
+  background: #fff;
+  color: #047a86;
+  cursor: pointer;
+}
+
+.lpb-duplicate-item header button:hover {
+  border-color: #047a86;
+  background: #eaf8f8;
+}
+
+.lpb-duplicate-item header svg {
+  width: 15px;
+  height: 15px;
+}
+
+.lpb-duplicate-item ul {
+  display: grid;
+  gap: 5px;
+  margin: 9px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid #edf1f4;
+  list-style: none;
+}
+
+.lpb-duplicate-item li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.lpb-duplicate-item > p {
+  margin: 7px 0 0;
+}
+
+.lpb-map-popup {
+  display: grid;
+  min-width: 150px;
+  gap: 4px;
+  color: #14394b;
+}
+
+.lpb-map-popup > span,
+.lpb-map-popup p {
+  color: #607487;
+  font-size: 11px;
+}
+
+.lpb-map-popup ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
 .lpb-table-section {
   font-family: Arial, sans-serif;
 }
@@ -215,5 +538,60 @@
 
   .lpb-filter-card {
     grid-column: auto;
+  }
+
+  .lpb-view-switch {
+    width: 100%;
+  }
+
+  .lpb-view-button {
+    flex: 1;
+  }
+
+  .lpb-coordinate-section {
+    padding: 12px;
+  }
+
+  .lpb-coordinate-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .lpb-map-legend {
+    justify-content: flex-start;
+  }
+
+  .lpb-coordinate-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lpb-coordinate-toolbar {
+    justify-content: stretch;
+  }
+
+  .lpb-map-filter {
+    width: 100%;
+  }
+
+  .lpb-map-filter button {
+    flex: 1;
+  }
+
+  .lpb-coordinate-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .lpb-map-frame,
+  .lpb-coordinate-map {
+    min-height: 340px;
+  }
+
+  .lpb-duplicate-panel {
+    border-top: 1px solid #c8d7e1;
+    border-left: 0;
+  }
+
+  .lpb-duplicate-list {
+    max-height: 340px;
   }
 }

@@ -335,11 +335,50 @@ fs.mkdirSync(qa, { recursive: true });
 
     const lpbPetugasCount = await page.evaluate(() => LPB_PETUGAS.length);
     await page.evaluate(() => {
+      window.L = {
+        map: (element) => {
+          window.__lpbMapMarkers = [];
+          element.style.position = 'relative';
+          return {
+            element,
+            setView() { return this; },
+            fitBounds() { return this; },
+            invalidateSize() {},
+            remove() { element.innerHTML = ''; },
+          };
+        },
+        tileLayer: () => ({ addTo() { return this; } }),
+        layerGroup: () => ({
+          map: null,
+          addTo(map) { this.map = map; return this; },
+        }),
+        circleMarker: (coordinates, options) => ({
+          coordinates,
+          options,
+          bindPopup(html) { this.popup = html; return this; },
+          addTo(layer) {
+            window.__lpbMapMarkers.push(this);
+            const dot = document.createElement('span');
+            dot.className = 'lpb-test-map-dot';
+            dot.style.cssText = `position:absolute;left:${10 + ((window.__lpbMapMarkers.length * 17) % 82)}%;top:${12 + ((window.__lpbMapMarkers.length * 23) % 72)}%;width:${options.radius * 2}px;height:${options.radius * 2}px;border-radius:50%;background:${options.fillColor};border:2px solid ${options.color};`;
+            layer.map.element.append(dot);
+            return this;
+          },
+          openPopup() { this.opened = true; return this; },
+        }),
+        latLngBounds: (points) => ({ points }),
+      };
       const latestRows = LPB_PETUGAS.flatMap((petugas, petugasIndex) => (
         Array.from({ length: petugasIndex + 1 }, (_, rowIndex) => ({
           idpel: `${petugasIndex + 1}${String(rowIndex + 1).padStart(11, '0')}`,
           readDate: '2026-10-02',
           username: petugas.username,
+          latitude: petugasIndex === LPB_PETUGAS.length - 1 && rowIndex === petugasIndex
+            ? null
+            : petugasIndex < 2 && rowIndex === 0 ? -1.123456 : -1.2 - (petugasIndex * 0.01) - (rowIndex * 0.0001),
+          longitude: petugasIndex === LPB_PETUGAS.length - 1 && rowIndex === petugasIndex
+            ? null
+            : petugasIndex < 2 && rowIndex === 0 ? 103.123456 : 103.8 + (petugasIndex * 0.01) + (rowIndex * 0.0001),
         }))
       ));
       state.lpbMonitoring = normalizeLpbMonitoringState({
@@ -359,6 +398,50 @@ fs.mkdirSync(qa, { recursive: true });
     assert.equal(await page.locator('#lpbTableBody tr.lpb-low-performer').first().evaluate((element) => getComputedStyle(element.querySelector('.lpb-realization-cell')).backgroundColor), 'rgb(254, 226, 226)');
     assert.equal(await page.locator('#lpbTableBody td.lpb-empty-daily').first().evaluate((element) => getComputedStyle(element).backgroundColor), 'rgb(254, 202, 202)');
     await page.locator('.lpb-table-section').screenshot({ path: path.join(qa, 'lpb-low-performance-desktop.png') });
+
+    assert.deepEqual(
+      await page.evaluate(() => normalizeLpbLatestRows([
+        { IDPEL: '143900000111', TGLBACA: '02/10/2026', PETUGAS: '14390.adri01', LATITUDE: '-1,123456', LONGITUDE: '103,123456' },
+        { IDPEL: '143900000112', TGLBACA: '02/10/2026', PETUGAS: '14390.adri01', KOORDINAT: 'POINT (103.765432 -1.654321)' },
+      ]).map(({ latitude, longitude }) => ({ latitude, longitude }))),
+      [
+        { latitude: -1.123456, longitude: 103.123456 },
+        { latitude: -1.654321, longitude: 103.765432 },
+      ],
+      'Koordinat terpisah, desimal koma, dan format POINT dibaca dengan benar',
+    );
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const analysis = getLpbCoordinateAnalysis();
+        return {
+          totalCount: analysis.totalCount,
+          validCount: analysis.validCount,
+          uniqueCount: analysis.groups.length,
+          duplicateCount: analysis.duplicateGroups.length,
+          missingCount: analysis.missingCount,
+        };
+      }),
+      { totalCount: 153, validCount: 152, uniqueCount: 151, duplicateCount: 1, missingCount: 1 },
+      'Ringkasan sebaran dan koordinat identik dihitung dari data LPB terbaru',
+    );
+    await page.locator('[data-lpb-view="map"]').click();
+    await page.waitForFunction(() => window.__lpbMapMarkers?.length === 151);
+    assert.equal(await page.locator('[data-lpb-view-panel="map"]').isVisible(), true);
+    assert.equal(await page.locator('[data-lpb-view-panel="table"]').isHidden(), true);
+    assert.equal(await page.locator('#lpbCoordinateValidCount').innerText(), '152');
+    assert.equal(await page.locator('#lpbCoordinateUniqueCount').innerText(), '151');
+    assert.equal(await page.locator('#lpbCoordinateDuplicateCount').innerText(), '1');
+    assert.equal(await page.locator('#lpbCoordinateMissingCount').innerText(), '1');
+    assert.equal(await page.locator('.lpb-duplicate-item').count(), 1);
+    assert.equal(await page.evaluate(() => window.__lpbMapMarkers.filter((marker) => marker.options.fillColor === '#ef4444').length), 1);
+    await page.locator('.lpb-coordinate-section').screenshot({ path: path.join(qa, 'lpb-coordinate-map-desktop.png') });
+    await page.locator('[data-lpb-map-filter="duplicates"]').click();
+    assert.equal(await page.evaluate(() => window.__lpbMapMarkers.length), 1, 'Filter koordinat identik hanya menampilkan titik merah');
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.locator('.lpb-coordinate-section').evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true, 'Fitur peta LPB tidak overflow pada ponsel');
+    await page.locator('.lpb-coordinate-section').screenshot({ path: path.join(qa, 'lpb-coordinate-map-mobile.png') });
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await page.locator('[data-lpb-view="table"]').click();
 
     await page.evaluate(() => {
       const rows = Array.from({ length: 30 }, (_, index) => ({

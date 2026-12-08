@@ -13,7 +13,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&family=Sora:wght@600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="./styles.css?v=20261126-premium-clean-v4" />
     <link rel="stylesheet" href="./invoice.css?v=20261024-invoice-tractor-v7" />
-    <link rel="stylesheet" href="./lpb.css?v=20261208-low-performance-v3" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="./lpb.css?v=20261208-coordinate-map-v4" />
     <link rel="stylesheet" href="./receipt-history.css?v=174" />
     <link rel="stylesheet" href="./debt-performance.css?v=20261031-daily-performance-v5" />
     <link rel="stylesheet" href="./kogol-dashboard.css?v=20261106-dashboard-usulan-v1" />
@@ -847,6 +848,10 @@
             <p>Bandingkan hasil LPB bulan sebelumnya dengan hasil LPB terbaru berdasarkan tanggal baca dan petugas.</p>
           </div>
           <div class="section-actions">
+            <div class="lpb-view-switch" role="tablist" aria-label="Tampilan monitoring LPB">
+              <button class="lpb-view-button is-active" type="button" role="tab" data-lpb-view="table" aria-selected="true"><i data-lucide="table-2" aria-hidden="true"></i><span>Tabel</span></button>
+              <button class="lpb-view-button" type="button" role="tab" data-lpb-view="map" aria-selected="false"><i data-lucide="map-pinned" aria-hidden="true"></i><span>Peta Sebaran</span></button>
+            </div>
             <button class="button secondary" id="exportLpbJpgButton" type="button">Download JPG</button>
             <button class="button primary" id="exportLpbExcelButton" type="button">Download Excel</button>
           </div>
@@ -905,7 +910,54 @@
           </article>
         </section>
 
-        <section class="table-section lpb-table-section">
+        <section class="lpb-coordinate-section" data-lpb-view-panel="map" hidden aria-labelledby="lpbCoordinateTitle">
+          <header class="lpb-coordinate-head">
+            <div>
+              <span class="upload-label">Sebaran lokasi</span>
+              <h2 id="lpbCoordinateTitle">Peta Koordinat LPB</h2>
+              <p id="lpbCoordinateStatus">Upload hasil LPB terbaru untuk menampilkan koordinat.</p>
+            </div>
+            <div class="lpb-map-legend" aria-label="Legenda peta">
+              <span><i class="is-normal"></i>Koordinat tunggal</span>
+              <span><i class="is-duplicate"></i>Koordinat identik</span>
+            </div>
+          </header>
+
+          <div class="lpb-coordinate-stats">
+            <div><span>Koordinat valid</span><strong id="lpbCoordinateValidCount">0</strong></div>
+            <div><span>Titik unik</span><strong id="lpbCoordinateUniqueCount">0</strong></div>
+            <div class="is-alert"><span>Titik identik</span><strong id="lpbCoordinateDuplicateCount">0</strong></div>
+            <div><span>Tanpa koordinat</span><strong id="lpbCoordinateMissingCount">0</strong></div>
+          </div>
+
+          <div class="lpb-coordinate-toolbar">
+            <div class="lpb-map-filter" role="group" aria-label="Filter titik peta">
+              <button class="is-active" type="button" data-lpb-map-filter="all" aria-pressed="true">Semua titik</button>
+              <button type="button" data-lpb-map-filter="duplicates" aria-pressed="false">Koordinat identik</button>
+            </div>
+          </div>
+
+          <div class="lpb-coordinate-layout">
+            <div class="lpb-map-frame">
+              <div class="lpb-coordinate-map" id="lpbCoordinateMap" role="region" aria-label="Peta sebaran koordinat hasil LPB"></div>
+              <div class="lpb-map-empty" id="lpbCoordinateMapEmpty">Belum ada koordinat yang dapat dipetakan.</div>
+            </div>
+            <aside class="lpb-duplicate-panel" aria-labelledby="lpbDuplicateTitle">
+              <header>
+                <div>
+                  <h3 id="lpbDuplicateTitle">Koordinat Identik</h3>
+                  <p>IDPEL yang tercatat pada titik yang sama.</p>
+                </div>
+                <strong id="lpbDuplicateBadge">0</strong>
+              </header>
+              <div class="lpb-duplicate-list" id="lpbDuplicateList">
+                <p class="lpb-duplicate-empty">Belum ada koordinat identik.</p>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section class="table-section lpb-table-section" data-lpb-view-panel="table">
           <div class="report-heading lpb-report-heading">
             <div>
               <h2>MONITORING LPB ULP SABAK</h2>
@@ -1504,6 +1556,7 @@
     <script src="./kogol-dashboard.js?v=20261122-donut-percent-v4"></script>
     <script src="./kogol0-detail.js?v=20261125-maximize-v11"></script>
     <script src="./eis-saldo-parser.js?v=20261203-pivot-markers-v2"></script>
-    <script src="./app.js?v=20261208-lpb-low-performance-v17"></script>
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="./app.js?v=20261208-lpb-coordinate-map-v18"></script>
   </body>
 </html>
