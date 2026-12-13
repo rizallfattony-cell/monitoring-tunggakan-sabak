@@ -53,7 +53,7 @@ class TitikMeterStoreTest {
             id = UUID.randomUUID().toString(),
             workOrderId = workOrder.id,
             owner = owner,
-            photoPath = photo.absolutePath,
+            photoPath = "",
             housePhotoPath = photo.absolutePath,
             latitude = null,
             longitude = null,

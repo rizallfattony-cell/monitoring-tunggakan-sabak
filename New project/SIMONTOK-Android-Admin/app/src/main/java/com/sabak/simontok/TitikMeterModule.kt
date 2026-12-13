@@ -154,7 +154,7 @@ internal fun TitikMeterModuleDialog(
     var syncing by remember { mutableStateOf(false) }
     var pendingWorkOrder by remember { mutableStateOf<TitikMeterWorkOrder?>(null) }
     var pendingPhoto by remember { mutableStateOf<File?>(null) }
-    var pendingPhotoKind by remember { mutableStateOf("meter") }
+    var pendingPhotoKind by remember { mutableStateOf("house") }
     var pendingLocationCapture by remember { mutableStateOf<TitikMeterCapture?>(null) }
     var permissionSequence by remember { mutableIntStateOf(0) }
     var selectedWorkOrderId by remember { mutableStateOf<String?>(null) }
@@ -210,13 +210,13 @@ internal fun TitikMeterModuleDialog(
             message = "Pengambilan foto dibatalkan."
         } else {
             val previous = captures[order.id]
-            val replacedPath = if (pendingPhotoKind == "meter") previous?.photoPath else previous?.housePhotoPath
+            val replacedPath = previous?.housePhotoPath
             val capture = TitikMeterCapture(
                 id = previous?.id ?: UUID.randomUUID().toString(),
                 workOrderId = order.id,
                 owner = username,
-                photoPath = if (pendingPhotoKind == "meter") photo.absolutePath else previous?.photoPath.orEmpty(),
-                housePhotoPath = if (pendingPhotoKind == "house") photo.absolutePath else previous?.housePhotoPath.orEmpty(),
+                photoPath = previous?.photoPath.orEmpty(),
+                housePhotoPath = photo.absolutePath,
                 latitude = previous?.latitude,
                 longitude = previous?.longitude,
                 accuracy = previous?.accuracy,
@@ -232,7 +232,7 @@ internal fun TitikMeterModuleDialog(
             store.saveCapture(username, capture)
             if (!replacedPath.isNullOrBlank() && replacedPath != photo.absolutePath) runCatching { File(replacedPath).delete() }
             refreshLocal()
-            message = "Foto ${if (pendingPhotoKind == "meter") "meter" else "bangunan"} tersimpan offline."
+            message = "Foto rumah tersimpan offline."
         }
         pendingWorkOrder = null
         pendingPhoto = null
@@ -361,9 +361,9 @@ internal fun TitikMeterModuleDialog(
                         locationState = locationState,
                         message = message,
                         modifier = Modifier.weight(1f),
-                        onCapture = { kind ->
+                        onCapture = { _ ->
                             pendingWorkOrder = selectedOrder
-                            pendingPhotoKind = kind
+                            pendingPhotoKind = "house"
                             if (hasPermission(context, Manifest.permission.CAMERA)) {
                                 permissionSequence += 1
                             } else {
@@ -472,7 +472,7 @@ private fun TitikMeterWorkOrderListCard(
     val statusText = when {
         capture?.synced == true -> "Tersinkron"
         capture == null -> "Belum dikerjakan"
-        capture.photoPath.isBlank() || capture.housePhotoPath.isBlank() -> "Foto belum lengkap"
+        capture.housePhotoPath.isBlank() -> "Foto rumah belum ada"
         !capture.precise -> "GPS belum siap"
         else -> "Menunggu sinkron"
     }
@@ -535,9 +535,6 @@ private fun TitikMeterWorkOrderDetail(
     onCapture: (String) -> Unit,
     onRefreshLocation: () -> Unit
 ) {
-    val meterBitmap = remember(capture?.photoPath) {
-        capture?.photoPath?.let { path -> runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
-    }
     val houseBitmap = remember(capture?.housePhotoPath) {
         capture?.housePhotoPath?.let { path -> runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
     }
@@ -626,37 +623,25 @@ private fun TitikMeterWorkOrderDetail(
         }
 
         item {
-            Text("Foto pelanggan", color = TitikMeterText, fontSize = 13.sp, fontWeight = FontWeight.Black)
+            Text("Foto rumah", color = TitikMeterText, fontSize = 13.sp, fontWeight = FontWeight.Black)
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TitikMeterPhotoAction(
-                    title = "Foto meter",
-                    bitmap = meterBitmap,
-                    buttonText = if (meterBitmap == null) "Ambil foto" else "Foto ulang",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onCapture("meter") }
-                )
-                TitikMeterPhotoAction(
-                    title = "Foto bangunan",
-                    bitmap = houseBitmap,
-                    buttonText = if (houseBitmap == null) "Ambil foto" else "Foto ulang",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onCapture("house") }
-                )
-            }
+            TitikMeterPhotoAction(
+                title = "Foto rumah pelanggan",
+                bitmap = houseBitmap,
+                buttonText = if (houseBitmap == null) "Ambil foto rumah" else "Foto ulang",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onCapture("house") }
+            )
         }
 
         item {
-            val ready = capture?.photoPath?.isNotBlank() == true &&
-                capture.housePhotoPath.isNotBlank() && capture.precise
+            val ready = capture?.housePhotoPath?.isNotBlank() == true && capture.precise
             val completionText = when {
                 ready -> "Data lengkap dan siap disinkronkan."
-                capture == null -> "Ambil GPS, foto meter, dan foto bangunan untuk menyelesaikan WO."
+                capture == null -> "Ambil GPS dan foto rumah untuk menyelesaikan WO."
                 !capture.precise -> "GPS presisi belum tersimpan."
-                capture.photoPath.isBlank() && capture.housePhotoPath.isBlank() -> "Foto meter dan foto bangunan belum diambil."
-                capture.photoPath.isBlank() -> "Foto meter belum diambil."
-                capture.housePhotoPath.isBlank() -> "Foto bangunan belum diambil."
+                capture.housePhotoPath.isBlank() -> "Foto rumah belum diambil."
                 else -> message
             }
             Row(

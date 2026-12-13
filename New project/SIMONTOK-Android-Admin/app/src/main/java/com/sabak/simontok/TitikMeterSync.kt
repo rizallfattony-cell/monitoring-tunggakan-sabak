@@ -27,14 +27,11 @@ internal object TitikMeterSync {
                 if (
                     capture.latitude == null || capture.longitude == null || capture.accuracy == null ||
                     !capture.precise || capture.mock || capture.lockedAt.isBlank() ||
-                    capture.photoPath.isBlank() || capture.housePhotoPath.isBlank()
+                    capture.housePhotoPath.isBlank()
                 ) return@forEach
                 val result = runCatching {
-                    val meterPhoto = File(capture.photoPath)
                     val housePhoto = File(capture.housePhotoPath)
-                    require(meterPhoto.isFile && meterPhoto.length() > 0) { "Foto meter tidak ditemukan di perangkat." }
-                    require(housePhoto.isFile && housePhoto.length() > 0) { "Foto bangunan tidak ditemukan di perangkat." }
-                    api.uploadTitikMeterPhoto(accessToken, capture, workOrder, "meter", meterPhoto.readBytes())
+                    require(housePhoto.isFile && housePhoto.length() > 0) { "Foto rumah tidak ditemukan di perangkat." }
                     api.uploadTitikMeterPhoto(accessToken, capture, workOrder, "house", housePhoto.readBytes())
                     api.submitTitikMeterCapture(accessToken, capture, workOrder)
                 }
