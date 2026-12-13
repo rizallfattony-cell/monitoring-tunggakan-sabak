@@ -1,67 +1,82 @@
 package com.sabak.simontok
 
-import android.content.Context
 import java.io.File
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
-internal data class TitikMeterSyncResult(
-    val workOrders: List<TitikMeterWorkOrder>,
-    val captures: Map<String, TitikMeterCapture>,
-    val summary: TitikMeterSummary,
-    val message: String,
-    val online: Boolean
-)
+internal fun TitikMeterCapture.hasValidGps() =
+    precise && !mock && lockedAt.isNotBlank() && capturedAt.isNotBlank() && ageMs in 0..30_000 &&
+        latitude != null && latitude in -90.0..90.0 && longitude != null && longitude in -180.0..180.0 &&
+        accuracy != null && accuracy > 0f && accuracy < 10f
+
+internal sealed interface TitikMeterSyncAction {
+    data object Refresh : TitikMeterSyncAction
+    data object SendAll : TitikMeterSyncAction
+    data class Send(val workOrderId: String) : TitikMeterSyncAction
+
+    fun accepts(capture: TitikMeterCapture): Boolean =
+        this != Refresh && (this !is Send || workOrderId == capture.workOrderId) &&
+            !capture.synced && capture.hasValidGps() && capture.housePhotoPath.isNotBlank()
+}
+
+internal fun Throwable.titikMeterSendError(): String = when (this) {
+    is UnknownHostException, is SocketException, is SocketTimeoutException ->
+        "Koneksi terputus. Periksa internet lalu coba lagi."
+    else -> message?.takeIf { it.isNotBlank() } ?: "Pengiriman belum dikonfirmasi. Coba lagi."
+}
 
 internal object TitikMeterSync {
     fun run(
-        context: Context,
+        store: TitikMeterStore,
         username: String,
         accessToken: String,
-        api: SupabaseApi
-    ): TitikMeterSyncResult {
-        TitikMeterStore(context).use { store ->
-            var sent = 0
-            var failed = 0
+        api: SupabaseApi,
+        action: TitikMeterSyncAction
+    ): String {
+        var sent = 0
+        var failed = 0
+        if (action != TitikMeterSyncAction.Refresh) {
             val localOrders = store.activeWorkOrders(username).associateBy { it.id }
-            store.pendingCaptures(username).forEach { capture ->
+            val pending = store.pendingCaptures(username).filter(action::accepts)
+            if (action is TitikMeterSyncAction.Send) {
+                check(pending.size == 1 && action.workOrderId in localOrders) {
+                    "WO belum siap dikirim. Periksa GPS dan foto rumah."
+                }
+            }
+            pending.forEach { capture ->
                 val workOrder = localOrders[capture.workOrderId] ?: return@forEach
-                if (
-                    capture.latitude == null || capture.longitude == null || capture.accuracy == null ||
-                    !capture.precise || capture.mock || capture.lockedAt.isBlank() ||
-                    capture.housePhotoPath.isBlank()
-                ) return@forEach
                 val result = runCatching {
                     val housePhoto = File(capture.housePhotoPath)
                     require(housePhoto.isFile && housePhoto.length() > 0) { "Foto rumah tidak ditemukan di perangkat." }
                     api.uploadTitikMeterPhoto(accessToken, capture, workOrder, "house", housePhoto.readBytes())
                     api.submitTitikMeterCapture(accessToken, capture, workOrder)
-                }
-                result.onSuccess {
                     store.markSynced(username, capture.id, "google-drive")
-                    sent += 1
-                }.onFailure { error ->
-                    store.markError(username, capture.id, error.message ?: "Sinkronisasi gagal.")
-                    failed += 1
+                }
+                if (action is TitikMeterSyncAction.Send) {
+                    result.getOrThrow()
+                    return "${workOrder.workOrderNumber} berhasil dikirim."
+                }
+                result.onSuccess { sent++ }.onFailure { error ->
+                    store.markError(username, capture.id, error.titikMeterSendError())
+                    failed++
                 }
             }
+        }
 
-            val remote = runCatching { api.fetchTitikMeterWorkOrders(accessToken) }
-            remote.onSuccess { rows ->
-                store.replaceWorkOrders(username, rows)
-                store.markSyncCompleted(username)
-            }
-            val workOrders = store.activeWorkOrders(username)
-            val captures = store.capturesByWorkOrder(username)
-            val summary = store.summary(username)
-            val message = when {
-                remote.isFailure && workOrders.isNotEmpty() -> "Offline. Menampilkan WO yang tersimpan di perangkat."
-                remote.isFailure -> "Belum dapat mengambil WO. Periksa koneksi atau akses project."
-                failed > 0 -> "$sent hasil terkirim, $failed masih menunggu sinkronisasi."
-                sent > 0 -> "$sent hasil Titik Meter berhasil disinkronkan."
-                summary.activeCount == 0 -> "Belum ada WO aktif untuk akun ini."
-                else -> "WO dan status sinkronisasi sudah diperbarui."
-            }
-            return TitikMeterSyncResult(workOrders, captures, summary, message, remote.isSuccess)
+        val remote = runCatching { api.fetchTitikMeterWorkOrders(accessToken) }
+        remote.onSuccess { rows ->
+            store.replaceWorkOrders(username, rows)
+            store.markSyncCompleted(username)
+        }
+        val summary = store.summary(username)
+        return when {
+            failed > 0 -> "$sent WO terkirim, $failed belum terkirim. Buka detail untuk mencoba lagi."
+            sent > 0 -> "$sent WO berhasil dikirim."
+            remote.isFailure && summary.activeCount > 0 -> "Offline. Menampilkan WO yang tersimpan di perangkat."
+            remote.isFailure -> "Belum dapat mengambil WO. Periksa koneksi atau akses project."
+            summary.activeCount == 0 -> "Belum ada WO aktif untuk akun ini."
+            else -> "Daftar WO sudah diperbarui."
         }
     }
-
 }

@@ -30,13 +30,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Sync
@@ -51,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -147,11 +151,15 @@ internal fun TitikMeterModuleDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     var workOrders by remember(username) { mutableStateOf(store.activeWorkOrders(username)) }
     var captures by remember(username) { mutableStateOf(store.capturesByWorkOrder(username)) }
     var summary by remember(username) { mutableStateOf(store.summary(username)) }
     var message by remember { mutableStateOf("Menampilkan data yang tersimpan di perangkat.") }
-    var syncing by remember { mutableStateOf(false) }
+    var syncAction by remember { mutableStateOf<TitikMeterSyncAction?>(null) }
+    var sentFromDetail by remember { mutableStateOf(false) }
+    val sending = syncAction is TitikMeterSyncAction.Send
+    val syncing = syncAction != null
     var pendingWorkOrder by remember { mutableStateOf<TitikMeterWorkOrder?>(null) }
     var pendingPhoto by remember { mutableStateOf<File?>(null) }
     var pendingPhotoKind by remember { mutableStateOf("house") }
@@ -160,6 +168,11 @@ internal fun TitikMeterModuleDialog(
     var selectedWorkOrderId by remember { mutableStateOf<String?>(null) }
     var locationState by remember { mutableStateOf<TitikMeterLocationState>(TitikMeterLocationState.Idle) }
     var cancelLocationSearch by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var photoError by remember(selectedWorkOrderId) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(username) {
+        onDispose { cancelLocationSearch?.invoke() }
+    }
 
     fun refreshLocal() {
         workOrders = store.activeWorkOrders(username)
@@ -171,24 +184,21 @@ internal fun TitikMeterModuleDialog(
     fun saveLocation(capture: TitikMeterCapture) {
         cancelLocationSearch?.invoke()
         locationState = TitikMeterLocationState.Searching()
-        message = "Mencari lokasi GPS. Pastikan GPS aktif dan berdiri di area terbuka."
         cancelLocationSearch = resolveTitikMeterLocation(
             context = context,
             onProgress = { accuracy ->
                 locationState = TitikMeterLocationState.Searching(accuracy)
-                message = "Sinyal GPS ditemukan. Akurasi terbaik ${String.format(Locale.US, "%.1f", accuracy)} m."
             }
         ) { location ->
             cancelLocationSearch = null
             if (location == null) {
-                message = "GPS belum mendapatkan posisi. Coba di area terbuka."
-                locationState = TitikMeterLocationState.Error(message)
+                locationState = TitikMeterLocationState.Error("GPS belum mendapatkan posisi. Coba di area terbuka.")
             } else if (isMockLocation(location)) {
-                message = "Lokasi tiruan ditolak. Matikan aplikasi lokasi palsu."
-                locationState = TitikMeterLocationState.Error(message)
+                locationState = TitikMeterLocationState.Error("Lokasi tiruan ditolak. Matikan aplikasi lokasi palsu.")
             } else if (location.accuracy <= 0f || location.accuracy >= 10f) {
-                message = "Akurasi ${String.format(Locale.US, "%.1f", location.accuracy)} m. Coba lagi sampai di bawah 10 m."
-                locationState = TitikMeterLocationState.Error(message)
+                locationState = TitikMeterLocationState.Error(
+                    "Akurasi ${String.format(Locale.US, "%.1f", location.accuracy)} m. Coba lagi sampai di bawah 10 m."
+                )
             } else {
                 val lockedAt = receiptIsoDate()
                 store.updateLocation(
@@ -196,7 +206,6 @@ internal fun TitikMeterModuleDialog(
                     lockedAt, lockedAt, 0, false
                 )
                 refreshLocal()
-                message = "GPS terkunci. Akurasi ${String.format(Locale.US, "%.1f", location.accuracy)} m."
                 locationState = TitikMeterLocationState.Success(location.accuracy)
             }
         }
@@ -205,9 +214,9 @@ internal fun TitikMeterModuleDialog(
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val order = pendingWorkOrder
         val photo = pendingPhoto
-        if (!saved || order == null || photo == null) {
+        if (!saved || order == null || photo == null || photo.length() == 0L) {
             photo?.delete()
-            message = "Pengambilan foto dibatalkan."
+            if (saved) photoError = "Foto tidak tersimpan. Ambil foto rumah lagi."
         } else {
             val previous = captures[order.id]
             val replacedPath = previous?.housePhotoPath
@@ -232,7 +241,6 @@ internal fun TitikMeterModuleDialog(
             store.saveCapture(username, capture)
             if (!replacedPath.isNullOrBlank() && replacedPath != photo.absolutePath) runCatching { File(replacedPath).delete() }
             refreshLocal()
-            message = "Foto rumah tersimpan offline."
         }
         pendingWorkOrder = null
         pendingPhoto = null
@@ -243,7 +251,7 @@ internal fun TitikMeterModuleDialog(
         if (cameraGranted) {
             permissionSequence += 1
         } else {
-            message = "Izin kamera diperlukan untuk merekam Titik Meter."
+            photoError = "Izin kamera diperlukan untuk mengambil foto rumah."
         }
     }
 
@@ -254,8 +262,7 @@ internal fun TitikMeterModuleDialog(
         pendingLocationCapture = null
         if (granted && capture != null) saveLocation(capture)
         else {
-            message = "Izin lokasi presisi diperlukan untuk mengunci Titik Meter."
-            locationState = TitikMeterLocationState.Error(message)
+            locationState = TitikMeterLocationState.Error("Izin lokasi presisi diperlukan untuk mengunci Titik Meter.")
         }
     }
 
@@ -268,33 +275,44 @@ internal fun TitikMeterModuleDialog(
         takePicture.launch(uri)
     }
 
-    val synchronize: () -> Unit = {
-        if (!syncing) {
-            syncing = true
-            message = "Menyinkronkan WO, foto, dan koordinat..."
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val session = freshSession()
-                        TitikMeterSync.run(context, username, session.accessToken, api)
-                    }
+    fun synchronize(action: TitikMeterSyncAction) {
+        if (syncAction != null) return
+        val target = if (action is TitikMeterSyncAction.Send) {
+            val capture = captures[action.workOrderId] ?: return
+            if (!action.accepts(capture) || locationState is TitikMeterLocationState.Searching) return
+            capture
+        } else null
+        syncAction = action
+        sentFromDetail = false
+        message = if (action == TitikMeterSyncAction.Refresh) "Memperbarui daftar WO..." else "Mengirim hasil WO..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val session = freshSession()
+                    TitikMeterSync.run(store, username, session.accessToken, api, action)
+                }.onFailure { error ->
+                    if (target != null) store.markError(username, target.id, error.titikMeterSendError())
                 }
-                result.onSuccess {
-                    workOrders = it.workOrders
-                    captures = it.captures
-                    summary = it.summary
-                    message = it.message
-                    onSummaryChanged(it.summary)
-                }.onFailure {
-                    refreshLocal()
-                    message = it.message ?: "Sinkronisasi belum berhasil. Data offline tetap tersimpan."
-                }
-                syncing = false
             }
+            refreshLocal()
+            message = result.fold(
+                onSuccess = {
+                    if (target != null) {
+                        sentFromDetail = true
+                        selectedWorkOrderId = null
+                    }
+                    it
+                },
+                onFailure = {
+                    if (target != null) "WO belum terkirim. Data tersimpan di perangkat."
+                    else it.message ?: "Sinkronisasi belum berhasil. Data offline tetap tersimpan."
+                }
+            )
+            syncAction = null
         }
     }
 
-    LaunchedEffect(username) { synchronize() }
+    LaunchedEffect(username) { synchronize(TitikMeterSyncAction.Refresh) }
 
     val orderedWorkOrders = remember(workOrders) {
         workOrders.sortedWith(
@@ -309,6 +327,7 @@ internal fun TitikMeterModuleDialog(
     }
 
     fun closeDetailOrModule() {
+        if (syncAction is TitikMeterSyncAction.Send) return
         cancelLocationSearch?.invoke()
         cancelLocationSearch = null
         locationState = TitikMeterLocationState.Idle
@@ -316,10 +335,7 @@ internal fun TitikMeterModuleDialog(
     }
 
     Dialog(
-        onDismissRequest = {
-            cancelLocationSearch?.invoke()
-            onDismiss()
-        },
+        onDismissRequest = ::closeDetailOrModule,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)
     ) {
         Surface(Modifier.fillMaxSize(), color = TitikMeterBackground) {
@@ -328,7 +344,7 @@ internal fun TitikMeterModuleDialog(
                     Modifier.fillMaxWidth().background(TitikMeterTeal).padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = ::closeDetailOrModule) {
+                    IconButton(onClick = ::closeDetailOrModule, enabled = !sending) {
                         Icon(Icons.Outlined.ArrowBack, contentDescription = "Kembali", tint = Color.White)
                     }
                     Column(Modifier.weight(1f)) {
@@ -347,9 +363,9 @@ internal fun TitikMeterModuleDialog(
                         )
                     }
                     if (selectedOrder == null) {
-                        IconButton(onClick = synchronize, enabled = !syncing) {
+                        IconButton(onClick = { synchronize(TitikMeterSyncAction.SendAll) }, enabled = !syncing) {
                             if (syncing) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                            else Icon(Icons.Outlined.Sync, contentDescription = "Sinkronkan", tint = Color.White)
+                            else Icon(Icons.Outlined.Sync, contentDescription = "Sinkronkan semua WO lengkap", tint = Color.White)
                         }
                     }
                 }
@@ -359,9 +375,13 @@ internal fun TitikMeterModuleDialog(
                         order = selectedOrder,
                         capture = captures[selectedOrder.id],
                         locationState = locationState,
-                        message = message,
+                        photoError = photoError,
+                        syncing = syncing,
+                        sending = sending,
+                        onSend = { synchronize(TitikMeterSyncAction.Send(selectedOrder.id)) },
                         modifier = Modifier.weight(1f),
                         onCapture = { _ ->
+                            photoError = null
                             pendingWorkOrder = selectedOrder
                             pendingPhotoKind = "house"
                             if (hasPermission(context, Manifest.permission.CAMERA)) {
@@ -382,7 +402,6 @@ internal fun TitikMeterModuleDialog(
                             } else {
                                 pendingLocationCapture = current
                                 locationState = TitikMeterLocationState.Searching()
-                                message = "Menunggu izin lokasi presisi..."
                                 requestLocationPermission.launch(arrayOf(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
                                     Manifest.permission.ACCESS_COARSE_LOCATION
@@ -399,18 +418,19 @@ internal fun TitikMeterModuleDialog(
                         TitikMeterSummaryCard("Menunggu sinkron", summary.pendingCount, Modifier.weight(1f), Color(0xFFD97706))
                     }
 
+                    val showPending = summary.pendingCount > 0 && !sentFromDetail
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 10.dp).background(
-                            if (summary.pendingCount > 0) TitikMeterPending else TitikMeterSuccess,
+                            if (showPending) TitikMeterPending else TitikMeterSuccess,
                             RoundedCornerShape(8.dp)
                         ).padding(horizontal = 11.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            if (summary.pendingCount > 0) Icons.Outlined.CloudOff else Icons.Outlined.CheckCircle,
+                            if (showPending) Icons.Outlined.CloudOff else Icons.Outlined.CheckCircle,
                             contentDescription = null,
-                            tint = if (summary.pendingCount > 0) Color(0xFFD97706) else Color(0xFF16804A),
+                            tint = if (showPending) Color(0xFFD97706) else Color(0xFF16804A),
                             modifier = Modifier.size(17.dp)
                         )
                         Text(message, color = TitikMeterText, fontSize = 11.sp, modifier = Modifier.weight(1f))
@@ -427,12 +447,14 @@ internal fun TitikMeterModuleDialog(
                     } else {
                         LazyColumn(
                             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            state = listState,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(orderedWorkOrders, key = { it.id }) { order ->
                                 TitikMeterWorkOrderListCard(
                                     order = order,
                                     capture = captures[order.id],
+                                    enabled = syncAction != TitikMeterSyncAction.SendAll,
                                     onOpen = {
                                         locationState = TitikMeterLocationState.Idle
                                         selectedWorkOrderId = order.id
@@ -467,22 +489,23 @@ private fun TitikMeterSummaryCard(label: String, value: Int, modifier: Modifier,
 private fun TitikMeterWorkOrderListCard(
     order: TitikMeterWorkOrder,
     capture: TitikMeterCapture?,
+    enabled: Boolean,
     onOpen: () -> Unit
 ) {
     val statusText = when {
-        capture?.synced == true -> "Tersinkron"
         capture == null -> "Belum dikerjakan"
+        capture.lastError.isNotBlank() -> "Belum terkirim"
         capture.housePhotoPath.isBlank() -> "Foto rumah belum ada"
-        !capture.precise -> "GPS belum siap"
-        else -> "Menunggu sinkron"
+        !capture.hasValidGps() -> "GPS belum siap"
+        else -> "Siap dikirim"
     }
     val statusColor = when {
-        capture?.synced == true -> Color(0xFF16804A)
         capture == null -> TitikMeterMuted
+        capture.lastError.isNotBlank() -> Color(0xFFB42318)
         else -> Color(0xFFD97706)
     }
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onOpen),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = androidx.compose.foundation.BorderStroke(1.dp, TitikMeterLine)
@@ -530,20 +553,26 @@ private fun TitikMeterWorkOrderDetail(
     order: TitikMeterWorkOrder,
     capture: TitikMeterCapture?,
     locationState: TitikMeterLocationState,
-    message: String,
+    photoError: String?,
+    syncing: Boolean,
+    sending: Boolean,
+    onSend: () -> Unit,
     modifier: Modifier = Modifier,
     onCapture: (String) -> Unit,
     onRefreshLocation: () -> Unit
 ) {
     val houseBitmap = remember(capture?.housePhotoPath) {
-        capture?.housePhotoPath?.let { path -> runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+        capture?.housePhotoPath?.takeIf(String::isNotBlank)?.let { path ->
+            val options = BitmapFactory.Options().apply { inSampleSize = 8 }
+            BitmapFactory.decodeFile(path, options)?.asImageBitmap()
+        }
     }
     val searching = locationState is TitikMeterLocationState.Searching
     val gpsText = when (locationState) {
-        TitikMeterLocationState.Idle -> if (capture?.precise == true) {
+        TitikMeterLocationState.Idle -> if (capture?.hasValidGps() == true) {
             "GPS tersimpan dengan akurasi ${String.format(Locale.US, "%.1f", capture.accuracy)} m."
         } else {
-            "Tekan Ambil GPS. Proses akan menampilkan akurasi sampai posisi memenuhi syarat."
+            "GPS belum tersimpan. Diperlukan akurasi di bawah 10 m."
         }
         is TitikMeterLocationState.Searching -> locationState.bestAccuracy?.let {
             "Mencari posisi yang lebih akurat. Akurasi terbaik ${String.format(Locale.US, "%.1f", it)} m."
@@ -556,7 +585,7 @@ private fun TitikMeterWorkOrderDetail(
         is TitikMeterLocationState.Success -> Color(0xFF16804A)
         is TitikMeterLocationState.Error -> Color(0xFFB42318)
         is TitikMeterLocationState.Searching -> TitikMeterAccent
-        TitikMeterLocationState.Idle -> if (capture?.precise == true) Color(0xFF16804A) else TitikMeterMuted
+        TitikMeterLocationState.Idle -> if (capture?.hasValidGps() == true) Color(0xFF16804A) else TitikMeterMuted
     }
 
     LazyColumn(
@@ -565,6 +594,7 @@ private fun TitikMeterWorkOrderDetail(
     ) {
         item {
             Card(
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 border = androidx.compose.foundation.BorderStroke(1.dp, TitikMeterLine)
@@ -605,7 +635,7 @@ private fun TitikMeterWorkOrderDetail(
                     }
                     Button(
                         onClick = onRefreshLocation,
-                        enabled = !searching,
+                        enabled = !searching && !syncing,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = TitikMeterTeal),
                         shape = RoundedCornerShape(8.dp)
@@ -629,47 +659,76 @@ private fun TitikMeterWorkOrderDetail(
             TitikMeterPhotoAction(
                 title = "Foto rumah pelanggan",
                 bitmap = houseBitmap,
+                enabled = !syncing,
                 buttonText = if (houseBitmap == null) "Ambil foto rumah" else "Foto ulang",
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { onCapture("house") }
             )
         }
 
-        item {
-            val ready = capture?.housePhotoPath?.isNotBlank() == true && capture.precise
-            val completionText = when {
-                ready -> "Data lengkap dan siap disinkronkan."
-                capture == null -> "Ambil GPS dan foto rumah untuk menyelesaikan WO."
-                !capture.precise -> "GPS presisi belum tersimpan."
-                capture.housePhotoPath.isBlank() -> "Foto rumah belum diambil."
-                else -> message
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+
+    val ready = capture != null && TitikMeterSyncAction.Send(order.id).accepts(capture) && houseBitmap != null
+    val lastError = capture?.lastError.orEmpty()
+    val failed = lastError.isNotBlank() && !syncing && !searching
+    val status = when {
+        sending -> "Mengunggah foto rumah dan menyimpan lokasi..."
+        syncing -> "Memperbarui daftar WO..."
+        searching -> "Menunggu GPS terkunci."
+        failed -> "Belum terkirim. $lastError"
+        photoError != null -> photoError
+        capture == null -> "GPS dan foto rumah belum tersedia."
+        !capture.hasValidGps() -> "GPS presisi belum tersimpan."
+        capture.housePhotoPath.isBlank() -> "Foto rumah belum diambil."
+        houseBitmap == null -> "Foto rumah tidak terbaca. Ambil foto ulang."
+        else -> "GPS dan foto rumah siap dikirim."
+    }
+    val statusColor = when {
+        sending || syncing || searching -> TitikMeterTeal
+        failed || photoError != null -> Color(0xFFB42318)
+        ready -> Color(0xFF16804A)
+        else -> TitikMeterMuted
+    }
+    Surface(color = Color.White, shadowElevation = 4.dp) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (failed || (ready && !syncing && !searching && photoError == null)) {
+                    Icon(
+                        if (failed) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                        contentDescription = null, tint = statusColor, modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(status, color = statusColor, fontSize = 12.sp, modifier = Modifier.weight(1f))
             }
-            Row(
-                Modifier.fillMaxWidth().background(
-                    if (ready) TitikMeterSuccess else TitikMeterPending,
-                    RoundedCornerShape(8.dp)
-                ).padding(horizontal = 11.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Button(
+                onClick = onSend,
+                enabled = ready && !syncing && !searching,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TitikMeterTeal,
+                    disabledContainerColor = if (sending) TitikMeterTeal else TitikMeterLine,
+                    disabledContentColor = if (sending) Color.White else TitikMeterMuted
+                )
             ) {
-                Icon(
-                    if (ready) Icons.Outlined.CheckCircle else Icons.Outlined.CloudOff,
-                    contentDescription = null,
-                    tint = if (ready) Color(0xFF16804A) else Color(0xFFD97706),
-                    modifier = Modifier.size(17.dp)
-                )
+                if (sending) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                else Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    completionText,
-                    color = TitikMeterText,
-                    fontSize = 11.sp,
-                    modifier = Modifier.weight(1f)
+                    when {
+                        sending -> "Mengirim..."
+                        failed -> "Kirim ulang"
+                        else -> "Kirim"
+                    },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
                 )
-            }
-            capture?.lastError?.takeIf(String::isNotBlank)?.let {
-                Text(it, color = Color(0xFFB42318), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
     }
 }
 
@@ -677,6 +736,7 @@ private fun TitikMeterWorkOrderDetail(
 private fun TitikMeterPhotoAction(
     title: String,
     bitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    enabled: Boolean,
     buttonText: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -703,7 +763,7 @@ private fun TitikMeterPhotoAction(
                 TitikMeterPhoto(bitmap, title)
             }
             Text(title, color = TitikMeterText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)) {
+            OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)) {
                 Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
                 Text(buttonText, fontSize = 10.sp)
@@ -775,6 +835,7 @@ private fun resolveTitikMeterLocation(
     }
 
     fun consider(location: Location) {
+        if (delivered.get()) return
         val ageMs = System.currentTimeMillis() - location.time
         if (ageMs !in 0..30_000 || location.accuracy <= 0f) return
         if (bestLocation == null || location.accuracy < bestLocation!!.accuracy) {
@@ -793,12 +854,13 @@ private fun resolveTitikMeterLocation(
     timeout = Runnable { deliver(bestLocation) }
 
     providers.forEach { provider ->
+        if (delivered.get()) return@forEach
         runCatching {
             manager.requestLocationUpdates(provider, 500L, 0f, listener, Looper.getMainLooper())
             manager.getLastKnownLocation(provider)?.let(::consider)
         }
     }
-    handler.postDelayed(timeout, 20_000)
+    if (!delivered.get()) handler.postDelayed(timeout, 20_000)
 
     return {
         if (delivered.compareAndSet(false, true)) cleanup()

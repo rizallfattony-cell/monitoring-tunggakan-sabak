@@ -675,9 +675,12 @@ class SupabaseApi {
             .build()
         client.newCall(request).execute().use { response ->
             val responseBody = response.body?.string().orEmpty()
-            val serverError = runCatching { JSONObject(responseBody).optString("error") }.getOrNull().orEmpty()
+            val result = runCatching { JSONObject(responseBody) }.getOrNull()
+            val serverError = result?.optString("error").orEmpty()
             if (response.code == 401 && serverError == "Masuk kembali.") throw SessionExpiredException()
-            if (!response.isSuccessful) throw IOException(serverError.ifBlank { "Foto Titik Meter belum dapat diunggah." })
+            if (!response.isSuccessful || result?.optBoolean("ready") != true) {
+                throw IOException(serverError.ifBlank { "Unggahan foto rumah belum dikonfirmasi." })
+            }
         }
     }
 
@@ -707,9 +710,12 @@ class SupabaseApi {
             .build()
         client.newCall(request).execute().use { response ->
             val responseBody = response.body?.string().orEmpty()
-            val serverError = runCatching { JSONObject(responseBody).optString("error") }.getOrNull().orEmpty()
+            val result = runCatching { JSONObject(responseBody) }.getOrNull()
+            val serverError = result?.optString("error").orEmpty()
             if (response.code == 401 && serverError == "Masuk kembali.") throw SessionExpiredException()
-            if (!response.isSuccessful) throw IOException(serverError.ifBlank { "Hasil Titik Meter belum dapat disimpan." })
+            if (!response.isSuccessful || result?.optBoolean("ok") != true) {
+                throw IOException(serverError.ifBlank { "Penyimpanan WO belum dikonfirmasi." })
+            }
         }
     }
 

@@ -80,8 +80,20 @@ class TitikMeterStoreTest {
         assertNotNull(located.latitude)
         assertNotNull(located.longitude)
 
+        val second = workOrder.copy(id = "second", workOrderNumber = "WO-002")
+        store.replaceWorkOrders(owner, listOf(workOrder, second))
+        store.saveCapture(owner, located.copy(id = "second-capture", workOrderId = second.id))
+        store.markError(owner, capture.id, "Otorisasi Google gagal.")
+        store.replaceWorkOrders(owner, emptyList())
+        val retry = store.capturesByWorkOrder(owner).getValue(workOrder.id)
+        assertEquals(located.copy(lastError = "Otorisasi Google gagal."), retry)
+        assertEquals(true, File(retry.housePhotoPath).isFile)
+
         store.markSynced(owner, capture.id, "${owner}/${workOrder.id}/${capture.id}.jpg")
-        assertEquals(0, store.summary(owner).pendingCount)
+        assertEquals(listOf(second), store.activeWorkOrders(owner))
+        assertEquals(1, store.summary(owner).pendingCount)
+        assertEquals("second-capture", store.pendingCaptures(owner).single().id)
+        assertEquals("", store.pendingCaptures(owner).single().lastError)
         photo.delete()
     }
 

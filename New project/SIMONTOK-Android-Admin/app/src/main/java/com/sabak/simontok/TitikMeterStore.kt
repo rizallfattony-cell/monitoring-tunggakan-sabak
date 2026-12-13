@@ -215,7 +215,7 @@ internal class TitikMeterStore(
 
     @Synchronized
     fun capturesByWorkOrder(username: String): Map<String, TitikMeterCapture> = readableDatabase.rawQuery(
-        "SELECT * FROM captures WHERE owner=? ORDER BY captured_at DESC",
+        "SELECT * FROM captures WHERE owner=? AND synced=0 ORDER BY captured_at DESC",
         arrayOf(owner(username))
     ).use { cursor -> buildMap {
         while (cursor.moveToNext()) {
@@ -257,11 +257,25 @@ internal class TitikMeterStore(
 
     @Synchronized
     fun markSynced(username: String, captureId: String, remotePhotoPath: String) {
-        writableDatabase.update("captures", ContentValues().apply {
-            put("synced", 1)
-            put("remote_photo_path", remotePhotoPath)
-            put("last_error", "")
-        }, "owner=? AND id=?", arrayOf(owner(username), captureId))
+        val db = writableDatabase
+        val normalizedOwner = owner(username)
+        db.beginTransaction()
+        try {
+            val updated = db.update("captures", ContentValues().apply {
+                put("synced", 1)
+                put("remote_photo_path", remotePhotoPath)
+                put("last_error", "")
+            }, "owner=? AND id=? AND synced=0", arrayOf(normalizedOwner, captureId))
+            if (updated > 0) {
+                // An acknowledged WO is complete even if the next list refresh is offline.
+                db.update("work_orders", ContentValues().apply { put("status", "completed") },
+                    "owner=? AND id=(SELECT work_order_id FROM captures WHERE owner=? AND id=?)",
+                    arrayOf(normalizedOwner, normalizedOwner, captureId))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     @Synchronized
