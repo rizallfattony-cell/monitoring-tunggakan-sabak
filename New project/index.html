@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="./lpb-dashboard.css?v=20261106-dashboard-usulan-v1" />
     <link rel="stylesheet" href="./dashboard-redesign.css?v=20261113-dashboard-hero-v1" />
     <link rel="stylesheet" href="./pln-corporate-ui.css?v=20261204-sidebar-rail-v14" />
+    <link rel="stylesheet" href="./gpx.css?v=1" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="./supabase-config.js"></script>
@@ -137,6 +138,8 @@
               <div class="tree-children">
                 <button class="tree-child" type="button" data-tab="upload" data-upload-view="database">Upload Data</button>
                 <button class="tree-child admin-only-menu" type="button" data-tab="upload" data-upload-view="stand-meter">Upload Stand</button>
+                <button class="tree-child admin-only-menu" type="button" data-tab="gpx-master" hidden>Master Koordinat</button>
+                <button class="tree-child admin-only-menu" type="button" data-tab="gpx-convert" hidden>Convert GPX</button>
               </div>
             </section>
 
@@ -633,6 +636,104 @@
             </div>
           </section>
         </section>
+      </section>
+
+      <section class="tab-panel gpx" data-tab-panel="gpx-master" aria-labelledby="gpxMasterHeading" hidden>
+        <header class="gpx-head">
+          <div>
+            <h2 id="gpxMasterHeading">Master Koordinat</h2>
+            <p id="gpxStats" role="status"></p>
+          </div>
+          <button type="button" id="gpxTemplate" class="gpx-button"><i data-lucide="file-down"></i> Template Excel</button>
+        </header>
+        <div class="gpx-upload">
+          <div>
+            <h3>Impor koordinat pelanggan</h3>
+            <p>IDPEL, Nama, Latitude, Longitude</p>
+            <p>Excel atau CSV · Maks. 200.000 baris</p>
+          </div>
+          <button class="gpx-button primary" type="button" id="gpxOpenMaster"><i data-lucide="upload"></i> Pilih file master</button>
+          <input id="gpxMasterFile" type="file" accept=".xlsx,.xls,.csv" aria-label="File master koordinat" hidden />
+        </div>
+        <div id="gpxImportNotice" class="gpx-note" role="status"></div>
+        <progress id="gpxImportProgress" max="100" aria-label="Progres impor" hidden></progress>
+        <div id="gpxReview" hidden>
+          <header class="gpx-head">
+            <div><h3 id="gpxFileName"></h3><p id="gpxImportCounts"></p></div>
+            <div class="gpx-actions">
+              <button class="gpx-button" type="button" id="gpxImportIssues"><i data-lucide="file-warning"></i> Excel kendala</button>
+              <button class="gpx-button primary" type="button" id="gpxSave"><i data-lucide="database"></i><span>Simpan ke master</span></button>
+            </div>
+          </header>
+          <label id="gpxConflictCheck" class="gpx-check" hidden>
+            <input id="gpxReviewed" type="checkbox" /> Saya sudah meninjau konflik. Lewati seluruh IDPEL yang berkonflik.
+          </label>
+          <div class="gpx-toolbar">
+            <h3>Pratinjau impor</h3>
+            <select id="gpxReviewFilter" aria-label="Filter impor">
+              <option value="valid">Siap disimpan</option><option value="issues">Semua kendala</option><option value="conflict">Konflik IDPEL</option>
+            </select>
+          </div>
+          <div class="gpx-grid" id="gpxReviewGrid"></div>
+        </div>
+      </section>
+
+      <section class="tab-panel gpx" data-tab-panel="gpx-convert" aria-labelledby="gpxConvertHeading" hidden>
+        <header class="gpx-head">
+          <h2 id="gpxConvertHeading">Convert GPX</h2>
+          <div class="gpx-modes" role="group" aria-label="Sumber IDPEL">
+            <button type="button" id="gpxManualMode" aria-pressed="true"><i data-lucide="list"></i> Input IDPEL</button>
+            <button type="button" id="gpxDebtMode" aria-pressed="false"><i data-lucide="users"></i> Ambil dari Daftung</button>
+          </div>
+        </header>
+        <div id="gpxManualSource">
+          <textarea id="gpxIds" rows="4" aria-label="Daftar IDPEL" placeholder="Ketik atau tempel daftar IDPEL" spellcheck="false"></textarea>
+          <input id="gpxIdFile" type="file" accept=".xlsx,.xls,.csv" aria-label="File IDPEL" hidden />
+        </div>
+        <div id="gpxDebtSource" hidden>
+          <div class="gpx-actions">
+            <label for="gpxOfficer">Petugas</label>
+            <select id="gpxOfficer"><option value="">Pilih petugas</option></select>
+            <button type="button" class="gpx-button" id="gpxRefresh" title="Muat ulang Daftung" aria-label="Muat ulang Daftung" disabled><i data-lucide="refresh-cw"></i></button>
+            <p id="gpxDebtInfo"></p>
+          </div>
+          <div class="gpx-kolok" id="gpxKolok" role="group" aria-label="KOLOK"></div>
+        </div>
+        <div class="gpx-toolbar">
+          <div class="gpx-actions">
+            <button class="gpx-button" type="button" id="gpxOpenIds"><i data-lucide="file-up"></i> Unggah IDPEL</button>
+            <button class="gpx-button" type="button" id="gpxClear" title="Kosongkan pilihan" aria-label="Kosongkan pilihan"><i data-lucide="trash-2"></i></button>
+            <p id="gpxSelection"></p>
+          </div>
+          <button class="gpx-button primary" type="button" id="gpxMatch" disabled><i data-lucide="search"></i> Cek koordinat</button>
+        </div>
+        <div class="gpx-note" id="gpxNotice" role="status"></div>
+        <progress id="gpxProgress" max="100" aria-label="Progres pencocokan" hidden></progress>
+        <div class="gpx-metrics">
+          <article><span>Total IDPEL</span><strong id="gpxTotal">0</strong></article>
+          <article><span>Koordinat ditemukan</span><strong id="gpxFound">0</strong></article>
+          <article><span>Tidak ditemukan</span><strong id="gpxMissing">0</strong></article>
+          <article><span>Duplikat IDPEL</span><strong id="gpxDuplicate">0</strong></article>
+        </div>
+        <div class="gpx-toolbar">
+          <select id="gpxFilter" aria-label="Filter hasil">
+            <option value="all">Semua status</option><option value="found">Ditemukan</option>
+            <option value="missing">Tidak ditemukan</option><option value="duplicate">Duplikat IDPEL</option>
+            <option value="shared">Koordinat identik</option>
+          </select>
+          <div class="gpx-actions">
+            <button class="gpx-button" id="gpxIssues" type="button" disabled><i data-lucide="file-warning"></i> Download Excel Data Bermasalah</button>
+            <button class="gpx-button primary" id="gpxDownload" type="button" disabled><i data-lucide="download"></i><span>Convert &amp; Download GPX</span></button>
+          </div>
+        </div>
+        <div class="gpx-results">
+          <div class="gpx-map-area">
+            <div id="gpxMap" role="region" aria-label="Sebaran koordinat pelanggan" hidden></div>
+            <div id="gpxMapEmpty">Belum ada titik</div>
+            <div class="gpx-legend"><span>Titik pelanggan</span><span>Koordinat identik</span></div>
+          </div>
+          <div class="gpx-grid" id="gpxResultsGrid"></div>
+        </div>
       </section>
 
       <section class="tab-panel" data-tab-panel="laporan" hidden>
@@ -1557,6 +1658,8 @@
     <script src="./kogol0-detail.js?v=20261125-maximize-v11"></script>
     <script src="./eis-saldo-parser.js?v=20261203-pivot-markers-v2"></script>
     <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="./app.js?v=20261208-lpb-jpg-match-web-v19"></script>
+    <script src="./gpx-core.js?v=1"></script>
+    <script src="./gpx.js?v=1"></script>
+    <script src="./app.js?v=20261208-lpb-jpg-match-web-v19-gpx1"></script>
   </body>
 </html>

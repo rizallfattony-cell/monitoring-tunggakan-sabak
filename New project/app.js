@@ -373,6 +373,9 @@ const els = {
 };
 
 const receiptHistoryController = window.SimontokReceiptHistory.create({ getState: () => state });
+const gpxController = window.MonalisaGpxUI?.create({
+  getState: () => state, officers: LPB_PETUGAS, sortRows: sortRemainingRows,
+});
 const debtPerformanceController = window.SimontokDebtPerformance.create({
   getState: () => state,
   getOfficerNames: () => PERFORMANCE_PARTICIPANTS,
@@ -716,6 +719,7 @@ function updateMaximizeButton(section, active) {
 }
 
 function switchTab(tabName) {
+  if (tabName?.startsWith("gpx-") && !gpxController?.authorized()) return;
   if (tabName === "kogol") tabName = "upload";
   if (tabName === "laporan" && state.profile?.role === "admin") tabName = "kogol0-detail";
   if (!tabName) return;
@@ -748,6 +752,7 @@ function switchTab(tabName) {
     panel.classList.toggle("is-active", panel.dataset.tabPanel === tabName);
   });
   if (els.workspaceTabTitle) els.workspaceTabTitle.textContent = tabTitle(tabName);
+  if (tabName.startsWith("gpx-")) gpxController.open(tabName);
   if (tabName === "upload") renderUploadView();
   if (tabName === "comparison") renderComparisonMonitoring();
   if (tabName === "lpb") renderLpbMonitoring();
@@ -896,6 +901,8 @@ function tabTitle(tabName) {
   const titles = {
     overview: "Dashboard Tunggakan",
     "lpb-overview": "Dashboard LPB",
+    "gpx-master": "Master Koordinat",
+    "gpx-convert": "Convert GPX",
     "kogol0-detail": "Monitoring Kogol 0",
     upload: state.uploadView === "stand-meter" ? "Upload Stand" : "Upload Data",
     laporan: "Monitoring Kogol 0",
@@ -2833,6 +2840,12 @@ function applyRoleView() {
   els.adminOnlyMenus.forEach((item) => {
     item.hidden = petugasMode;
   });
+  const canUseGpx = gpxController?.authorized();
+  document.querySelectorAll('[data-tab^="gpx-"]').forEach(button => { button.hidden = !canUseGpx; });
+  if (!canUseGpx) {
+    gpxController?.reset();
+    if (state.activeTab?.startsWith("gpx-")) switchTab("overview");
+  }
   if (saldoAverageTab) saldoAverageTab.hidden = petugasMode;
   if (saldoAveragePanel && petugasMode) saldoAveragePanel.hidden = true;
   if (dailyTab) dailyTab.hidden = petugasMode;
