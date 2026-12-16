@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="./lpb-dashboard.css?v=20261106-dashboard-usulan-v1" />
     <link rel="stylesheet" href="./dashboard-redesign.css?v=20261113-dashboard-hero-v1" />
     <link rel="stylesheet" href="./pln-corporate-ui.css?v=20261204-sidebar-rail-v14" />
-    <link rel="stylesheet" href="./gpx.css?v=1" />
+    <link rel="stylesheet" href="./gpx.css?v=2" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="./supabase-config.js"></script>
@@ -138,8 +138,18 @@
               <div class="tree-children">
                 <button class="tree-child" type="button" data-tab="upload" data-upload-view="database">Upload Data</button>
                 <button class="tree-child admin-only-menu" type="button" data-tab="upload" data-upload-view="stand-meter">Upload Stand</button>
-                <button class="tree-child admin-only-menu" type="button" data-tab="gpx-master" hidden>Master Koordinat</button>
-                <button class="tree-child admin-only-menu" type="button" data-tab="gpx-convert" hidden>Convert GPX</button>
+              </div>
+            </section>
+
+            <section class="tree-group" id="gpxMenu" hidden>
+              <button class="tree-parent" type="button" data-tree-toggle="gpx" aria-expanded="false" aria-controls="gpxSubmenu" aria-label="GPX" title="GPX">
+                <i class="tree-menu-icon" data-lucide="map-pinned" aria-hidden="true"></i>
+                <span class="tree-parent-label">GPX</span>
+                <i class="tree-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
+              </button>
+              <div class="tree-children" id="gpxSubmenu">
+                <button class="tree-child" type="button" data-tab="gpx-master">Master Koordinat</button>
+                <button class="tree-child" type="button" data-tab="gpx-convert">Convert GPX</button>
               </div>
             </section>
 
@@ -1660,6 +1670,6 @@
     <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="./gpx-core.js?v=1"></script>
     <script src="./gpx.js?v=1"></script>
-    <script src="./app.js?v=20261208-lpb-jpg-match-web-v19-gpx1"></script>
+    <script src="./app.js?v=20261208-lpb-jpg-match-web-v19-gpx2"></script>
   </body>
 </html>

@@ -367,6 +367,7 @@ const els = {
   cancelMobileMenuLockButton: document.querySelector("#cancelMobileMenuLockButton"),
   confirmMobileMenuLockButton: document.querySelector("#confirmMobileMenuLockButton"),
   treeToggleButtons: [...document.querySelectorAll("[data-tree-toggle]")],
+  gpxMenu: document.querySelector("#gpxMenu"),
   adminOnlyMenus: [...document.querySelectorAll(".admin-only-menu")],
   tabButtons: [...document.querySelectorAll("[data-tab]")],
   tabPanels: [...document.querySelectorAll("[data-tab-panel]")],
@@ -2841,7 +2842,7 @@ function applyRoleView() {
     item.hidden = petugasMode;
   });
   const canUseGpx = gpxController?.authorized();
-  document.querySelectorAll('[data-tab^="gpx-"]').forEach(button => { button.hidden = !canUseGpx; });
+  if (els.gpxMenu) els.gpxMenu.hidden = !canUseGpx;
   if (!canUseGpx) {
     gpxController?.reset();
     if (state.activeTab?.startsWith("gpx-")) switchTab("overview");

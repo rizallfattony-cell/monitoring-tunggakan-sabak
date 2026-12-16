@@ -1,4 +1,4 @@
-.tree-child[data-tab^="gpx-"][hidden], .gpx [hidden] { display: none !important; }
+#gpxMenu[hidden], .gpx [hidden] { display: none !important; }
 
 .gpx {
   color: var(--pln-ink);

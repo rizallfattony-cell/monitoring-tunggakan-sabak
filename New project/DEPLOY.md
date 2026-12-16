@@ -48,7 +48,7 @@ https://monitoring-tunggakan-sabak.vercel.app
 2. Sertakan `index.html`, `app.js`, `gpx.css`, `gpx-core.js`, `gpx-worker.js`,
    dan `gpx.js` pada rilis web. Gunakan HTTPS atau localhost untuk pemulihan
    impor setelah browser ditutup. Tidak perlu pembaruan APK.
-3. Login sebagai admin terverifikasi. Di **Database > Master Koordinat**,
+3. Login sebagai admin terverifikasi. Di **GPX > Master Koordinat**,
    unduh template atau pilih Excel/CSV UTF-8. Gunakan lembar pertama dengan
    kolom IDPEL (teks), NAMA, LATITUDE, LONGITUDE. Batas 200.000 baris per file.
    Tinjau konflik, lalu simpan. IDPEL konflik dilewati seluruhnya; perbaiki
@@ -57,7 +57,7 @@ https://monitoring-tunggakan-sabak.vercel.app
    **Lanjutkan impor**. Jika tab sudah ditutup, pilih file yang persis sama
    dengan akun dan browser yang sama. Hanya penanda progres yang disimpan
    di browser. Impor ulang tidak menghapus IDPEL lain.
-5. Di **Database > Convert GPX**, pilih input IDPEL atau Daftung. Daftung
+5. Di **GPX > Convert GPX**, pilih input IDPEL atau Daftung. Daftung
    menggunakan publikasi Kogol 0 lengkap terakhir dengan tagihan positif.
    Klik **Cek koordinat**. Filter hanya mengubah pratinjau. GPX berisi seluruh
    IDPEL valid yang unik; Excel kendala juga memuat titik yang berimpit.

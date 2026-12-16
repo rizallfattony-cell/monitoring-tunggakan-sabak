@@ -73,6 +73,8 @@ async function run() {
       switchTab("gpx-master");
     });
     assert.equal(await page.isVisible("#gpxOpenMaster"), false);
+    const gpxMenu = page.locator('[data-tree-toggle="gpx"]');
+    assert.equal(await gpxMenu.isVisible(), false);
     await page.evaluate(() => {
       window.points = new Map();
       window.sizes = [];
@@ -103,7 +105,16 @@ async function run() {
       applyRoleView();
     });
     await page.click('[data-tree-toggle="database"]');
+    assert.deepEqual(await page.locator('[data-tree-toggle="database"] + .tree-children button').allTextContents(), ["Upload Data", "Upload Stand"]);
+    assert.equal(await page.isVisible('[data-tab="gpx-master"]'), false);
+    await gpxMenu.click();
+    assert.deepEqual(await page.locator("#gpxMenu .tree-child:visible").allTextContents(), ["Master Koordinat", "Convert GPX"]);
+    await gpxMenu.click();
+    assert.equal(await page.isVisible('[data-tab="gpx-convert"]'), false);
+    await page.click("#sidebarToggleButton");
+    await gpxMenu.click();
     await page.click('[data-tab="gpx-master"]');
+    assert.equal(await gpxMenu.getAttribute("aria-expanded"), "true");
     await readMaster(csv([
       '000000000001;"A & <B> ""C""";-1,221639;103,803897',
       "000000000002;B;-1.221639;103.803897",
@@ -200,6 +211,9 @@ async function run() {
     assert.equal(await page.isVisible("#gpxIds"), false);
     assert.equal(await page.inputValue("#gpxIds"), "");
     assert.equal(await page.locator('[data-tab^="gpx-"]:visible').count(), 0);
+    assert.equal(await gpxMenu.isVisible(), false);
+    await page.click("#sidebarToggleButton");
+    assert.equal(await gpxMenu.isVisible(), false);
     assert.deepEqual(errors, []);
     console.log("Chrome: %d CSV rows in worker, checkpoint resume, Excel update & role reset OK", n);
   } catch (e) {
