@@ -2,6 +2,8 @@ const STORE_NAME = "monitoringSaldoTunggakan";
 const DB_NAME = "monitoring-saldo-db";
 const DB_VERSION = 1;
 const CLOUD_STATE_ID = "main";
+const PUBLISH_BATCH_SIZE = 500;
+let storedCloudStamp = null;
 const DEBT_UPDATE_SIGNAL_ID = "debt-update-signal";
 const MOBILE_MENU_TABS = new Set(["sync-status", "premium", "receipt-history", "invoice"]);
 const MOBILE_MENU_PASSWORD_DIGEST = "91d101db5c3b9baec42369bb66a8ae92c35a6e16f8a128e21c1b2e2821fac4c5";
@@ -1288,6 +1290,7 @@ function setInvoiceStatus(message) {
 
 async function hydrate() {
   const saved = await getStoredData();
+  storedCloudStamp = saved.cloudStamp || null;
   state.dil = saved.dil || [];
   state.awal = saved.awal || [];
   state.akhir = saved.akhir || [];
@@ -1579,6 +1582,39 @@ function makeFallbackAdminProfile() {
   };
 }
 
+function cloudCacheScope() {
+  const project = window.MONITORING_SUPABASE?.url;
+  if (!project || !state.user?.id || state.profile?.role !== "admin" || state.profile.fallback) return null;
+  return JSON.stringify([project, CLOUD_STATE_ID, state.user.id]);
+}
+
+async function readCloudState(automatic, scope) {
+  const select = (fields) => state.supabaseClient
+    .from("monitoring_app_state")
+    .select(fields)
+    .eq("id", CLOUD_STATE_ID)
+    .order("updated_at", { ascending: false })
+    .limit(1);
+
+  const stamp = storedCloudStamp;
+  if (automatic && scope && stamp?.scope === scope && stamp.updatedAt) {
+    try {
+      const { data, error } = await select("updated_at");
+      if (!error && data?.[0]?.updated_at === stamp.updatedAt) {
+        // Another tab may have saved a local draft since this tab opened.
+        const saved = await getStoredData();
+        if (storedCloudStamp === stamp && cloudCacheScope() === scope &&
+            saved.cloudStamp?.scope === scope && saved.cloudStamp.updatedAt === stamp.updatedAt) {
+          return { data: [{ payload: saved, updated_at: stamp.updatedAt }], fromCache: true };
+        }
+      }
+    } catch {
+      // A failed version check must not suppress the normal request or REST fallback.
+    }
+  }
+  return select("payload, updated_at");
+}
+
 async function loadCloudData(options = {}) {
   if (!ensureOnlineReady()) return;
   if (state.profile?.role === "petugas") {
@@ -1588,12 +1624,9 @@ async function loadCloudData(options = {}) {
 
   startProgress(options.automatic ? "Memuat Data Online" : "Ambil Data Online", "Mengambil data dari Supabase...");
   setOnlineStatus("Mengambil data online...");
-  const { data, error } = await state.supabaseClient
-    .from("monitoring_app_state")
-    .select("payload, updated_at")
-    .eq("id", CLOUD_STATE_ID)
-    .order("updated_at", { ascending: false })
-    .limit(1);
+  const scope = cloudCacheScope();
+  const { data, error, fromCache } = await readCloudState(options.automatic, scope);
+  if (scope && scope !== cloudCacheScope()) return;
 
   let row = normalizeCloudStateRow(data) || recoverCloudStateRow(error);
   if (error) {
@@ -1627,6 +1660,7 @@ async function loadCloudData(options = {}) {
     setOnlineStatus(`Gagal membaca data online: ${error.message}`);
     return;
   }
+  if (scope && scope !== cloudCacheScope()) return;
   const lightweightMode = payload.storageMode === "lightweight";
   if (!lightweightMode) {
     state.dil = payload.dil || [];
@@ -1642,8 +1676,11 @@ async function loadCloudData(options = {}) {
     state.dailyPelunasan = normalizeDailyPelunasanState(payload.dailyPelunasan);
     state.comparisonMonitoring = normalizeComparisonMonitoringState(payload.comparisonMonitoring);
   }
-  updateProgress(70, "Menyimpan data ke browser...");
-  await saveStoredData();
+  if (!fromCache) {
+    updateProgress(70, "Menyimpan data ke browser...");
+    const cacheable = !error && !lightweightMode && scope && scope === cloudCacheScope() && row.updated_at;
+    await saveStoredData(cacheable ? { scope, updatedAt: row.updated_at } : null);
+  }
   updateProgress(85, "Menghitung ulang laporan...");
   recompute();
   renderSaldoAverage();
@@ -2581,7 +2618,7 @@ async function publishRemainingCustomers() {
 
   if (!rows.length) return { uploadedAt, count: 0 };
 
-  await insertInChunks("monitoring_remaining_customers", rows, 100, {
+  await insertInChunks("monitoring_remaining_customers", rows, PUBLISH_BATCH_SIZE, {
     label: "Mempublish data pelanggan tersisa",
     start: 38,
     end: 68,
@@ -2697,7 +2734,7 @@ async function publishReceiptMeters() {
   if (!rows.length) return;
 
   try {
-    await insertInChunks("monitoring_receipt_meters", rows, 100, {
+    await insertInChunks("monitoring_receipt_meters", rows, PUBLISH_BATCH_SIZE, {
       label: "Mempublish data stand meter struk",
       start: 72,
       end: 86,
@@ -2732,17 +2769,24 @@ async function publishOfflineSnapshot() {
   return result;
 }
 
-async function insertInChunks(tableName, rows, chunkSize = 500, progress = {}) {
+async function insertInChunks(tableName, rows, chunkSize = PUBLISH_BATCH_SIZE, progress = {}) {
   const total = rows.length;
-  for (let index = 0; index < rows.length; index += chunkSize) {
+  let index = 0;
+  while (index < total) {
     const chunk = rows.slice(index, index + chunkSize);
-    const { error } = await state.supabaseClient
+    const { error, status } = await state.supabaseClient
       .from(tableName)
       .insert(chunk);
 
+    // Retry only a rejected batch, never an ambiguous network failure.
+    if (error && chunk.length > 100 && (status === 413 || error.code === "57014")) {
+      chunkSize = 100;
+      continue;
+    }
     if (error) throw new Error(error.message);
+    index += chunk.length;
     if (progress.label) {
-      const done = Math.min(index + chunk.length, total);
+      const done = index;
       const ratio = total ? done / total : 1;
       const start = progress.start ?? 0;
       const end = progress.end ?? start;
@@ -2876,6 +2920,9 @@ function setOnlineStatus(message) {
   if (els.onlineStatus) els.onlineStatus.textContent = message;
 }
 
+let syncStatusRequest = null;
+let syncStatusCheckedAt = 0;
+
 async function loadSyncStatus() {
   if (!els.syncStatusTableBody) return;
   if (!state.supabaseClient || !state.user || state.profile?.role !== "admin") {
@@ -2883,10 +2930,23 @@ async function loadSyncStatus() {
     return;
   }
 
+  const user = state.user;
+  if (syncStatusRequest === user) return;
+  syncStatusRequest = user;
+  syncStatusCheckedAt = Date.now();
   els.syncStatusTableBody.innerHTML = '<tr><td class="empty-state" colspan="7">Memuat status sinkron...</td></tr>';
   if (els.syncStatusSummary) els.syncStatusSummary.textContent = "Mengambil status perangkat petugas...";
 
-  const { data, error } = await state.supabaseClient.rpc("get_monitoring_sync_status");
+  let result;
+  try {
+    result = await state.supabaseClient.rpc("get_monitoring_sync_status");
+  } catch (error) {
+    result = { error };
+  } finally {
+    if (syncStatusRequest === user) syncStatusRequest = null;
+  }
+  if (state.user !== user || state.profile?.role !== "admin") return;
+  const { data, error } = result;
 
   if (error) {
     const message = describeSupabaseError(error);
@@ -7528,15 +7588,19 @@ function formatUploadTimestamp(value) {
   return `${dateText}, ${timeText}`;
 }
 
+function pollSyncStatus() {
+  if (state.activeTab !== "sync-status" || state.profile?.role !== "admin") return;
+  if (document.hidden || navigator.onLine === false || Date.now() - syncStatusCheckedAt < 30000) return;
+  loadSyncStatus();
+}
+
 function setReportDate() {
   renderOverviewDateTime();
   renderOverviewMotivation();
   window.setInterval(renderOverviewDateTime, 1000);
-  window.setInterval(() => {
-    if (state.activeTab === "sync-status" && state.profile?.role === "admin") {
-      loadSyncStatus();
-    }
-  }, 30000);
+  window.setInterval(pollSyncStatus, 30000);
+  document.addEventListener("visibilitychange", pollSyncStatus);
+  window.addEventListener("online", pollSyncStatus);
 }
 
 function renderOverviewDateTime() {
@@ -7594,9 +7658,11 @@ async function getStoredData() {
   });
 }
 
-async function saveStoredData() {
-  const db = await openDb();
+async function saveStoredData(cloudStamp = null) {
+  // Any local edit invalidates the cloud version in the same IndexedDB record.
+  storedCloudStamp = cloudStamp;
   const payload = {
+    cloudStamp,
     dil: state.dil,
     awal: state.awal,
     akhir: state.akhir,
@@ -7610,6 +7676,7 @@ async function saveStoredData() {
     savedAt: new Date().toISOString(),
   };
 
+  const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
     const request = tx.objectStore(STORE_NAME).put(payload, "data");

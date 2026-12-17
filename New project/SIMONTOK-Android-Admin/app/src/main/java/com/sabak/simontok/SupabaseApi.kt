@@ -25,6 +25,64 @@ import kotlin.concurrent.thread
 
 internal class SessionExpiredException : IOException("Sesi login habis. Silakan login ulang.")
 
+internal inline fun <T> withSessionRetry(
+    token: String,
+    refresh: () -> UserSession,
+    request: (String) -> T
+): T = try {
+    request(token)
+} catch (_: SessionExpiredException) {
+    request(refresh().accessToken)
+}
+
+// R2 prefixes its checksum with the sanitized uploaded_at. Push uses the ISO
+// timestamp instead. Never treat two different checksums as interchangeable.
+private val snapshotId = Regex("""^(.+)-[0-9a-f]{12}$""")
+private val utcUpload = Regex("""^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(?:Z|\+00:00)$""")
+
+private fun utcVersion(value: String): String? {
+    val match = utcUpload.matchEntire(value) ?: return null
+    return match.groupValues[1] + "." + match.groupValues[2].trimEnd('0')
+}
+
+internal fun snapshotMatchesUpload(snapshot: String, uploadedAt: String): Boolean {
+    val prefix = snapshotId.matchEntire(snapshot)?.groupValues?.get(1) ?: return false
+    val stamp = utcVersion(uploadedAt) ?: return false
+    val base = stamp.trimEnd('.').replace(':', '-')
+    return prefix == base + "-00-00" || prefix == base + "Z" ||
+        prefix == uploadedAt.replace(':', '-').replace('+', '-')
+}
+
+internal fun manifestMatches(version: String, source: String, required: String?): Boolean {
+    if (required.isNullOrBlank() || required == version) return true
+    val timestamp = utcVersion(required) ?: return false
+    return timestamp == utcVersion(source)
+}
+
+internal fun latestDebtVersion(
+    username: String,
+    signal: () -> String?,
+    latest: (String?) -> String?,
+    readableRows: () -> String?,
+    fingerprint: () -> String?
+): String? {
+    fun probe(read: () -> String?): String? = try {
+        read()?.takeIf { it.isNotBlank() && it != "null" }
+    } catch (expired: SessionExpiredException) {
+        throw expired
+    } catch (_: Exception) {
+        null
+    }
+
+    val published = probe(signal)
+    // The unfiltered maximum includes every alias visible under the same RLS policy.
+    val visible = probe { latest(null) } ?: if (!isSuperUser(username)) {
+        usernameToPetugasCandidates(username).mapNotNull { name -> probe { latest(name) } }.maxOrNull()
+    } else null
+    if (published != null && visible != null && snapshotMatchesUpload(published, visible)) return published
+    return listOfNotNull(published, visible).maxOrNull() ?: probe(readableRows) ?: probe(fingerprint)
+}
+
 class SupabaseApi {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -259,6 +317,7 @@ class SupabaseApi {
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw SessionExpiredException()
             if (!response.isSuccessful) throw IOException("Gagal mendaftarkan notifikasi perangkat: $body")
         }
     }
@@ -277,23 +336,14 @@ class SupabaseApi {
         return rows.values.toList()
     }
 
-    fun fetchLatestDebtUploadAt(accessToken: String, username: String): String? {
-        val versions = mutableListOf<String>()
-        runCatching { fetchDebtUpdateSignal(accessToken) }.getOrNull()?.let { versions.add(it) }
-        runCatching { fetchLatestDebtUploadAtForPetugas(accessToken, petugas = null) }.getOrNull()?.let { versions.add(it) }
-        if (!isSuperUser(username)) {
-            usernameToPetugasCandidates(username).forEach { petugas ->
-                runCatching { fetchLatestDebtUploadAtForPetugas(accessToken, petugas) }.getOrNull()?.let { versions.add(it) }
-            }
-        }
-        if (versions.isEmpty()) {
-            runCatching { fetchLatestDebtUploadAtFromReadableRows(accessToken, username) }.getOrNull()?.let { versions.add(it) }
-        }
-        if (versions.isEmpty()) {
-            runCatching { fetchReadableDebtFingerprint(accessToken, username) }.getOrNull()?.let { versions.add(it) }
-        }
-        return versions.maxOrNull()
-    }
+    fun fetchLatestDebtUploadAt(accessToken: String, username: String): String? =
+        latestDebtVersion(
+            username,
+            signal = { fetchDebtUpdateSignal(accessToken) },
+            latest = { fetchLatestDebtUploadAtForPetugas(accessToken, it) },
+            readableRows = { fetchLatestDebtUploadAtFromReadableRows(accessToken, username) },
+            fingerprint = { fetchReadableDebtFingerprint(accessToken, username) }
+        )
 
     fun buildDebtFingerprint(rows: List<CustomerDebt>): String? {
         if (rows.isEmpty()) return null
@@ -436,7 +486,7 @@ class SupabaseApi {
         val version = manifestJson.optString("version").ifBlank {
             throw IOException("Versi snapshot offline tidak valid.")
         }
-        if (!requiredVersion.isNullOrBlank() && version != requiredVersion) {
+        if (!manifestMatches(version, manifestJson.optString("sourceVersion"), requiredVersion)) {
             throw IOException("Snapshot terbaru masih disiapkan.")
         }
         if (!currentVersion.isNullOrBlank() && version == currentVersion) {
@@ -768,6 +818,7 @@ class SupabaseApi {
 
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw SessionExpiredException()
             if (!response.isSuccessful) throw IOException("Gagal memeriksa aktivasi premium. Pastikan migrasi aktivasi perangkat sudah diterapkan.")
             return JSONObject(body).toPremiumAccessStatus(deviceId)
         }
@@ -1077,6 +1128,7 @@ class SupabaseApi {
 
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw SessionExpiredException()
             if (!response.isSuccessful) throw IOException(appUpdateMessage(body, "Gagal mengecek update data tunggakan."))
             val array = JSONArray(body)
             if (array.length() == 0) return null
@@ -1096,6 +1148,7 @@ class SupabaseApi {
 
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw SessionExpiredException()
             if (!response.isSuccessful) return null
             val array = JSONArray(body)
             if (array.length() == 0) return null
@@ -1189,6 +1242,9 @@ class SupabaseApi {
     }
 }
 
+internal fun reconnectDelayMs(failures: Int): Long =
+    (5_000L shl failures.coerceIn(0, 4)).coerceAtMost(60_000L)
+
 class RealtimeDebtSignalSubscription(
     private val client: OkHttpClient,
     private val accessToken: String,
@@ -1197,7 +1253,10 @@ class RealtimeDebtSignalSubscription(
 ) {
     @Volatile
     private var active = false
+    @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var reconnectFailures = 0
     private var ref = 1
 
     fun start() {
@@ -1206,12 +1265,14 @@ class RealtimeDebtSignalSubscription(
         connect()
     }
 
+    @Synchronized
     fun stop() {
         active = false
         webSocket?.close(1000, "closed")
         webSocket = null
     }
 
+    @Synchronized
     private fun connect() {
         if (!active) return
         val realtimeUrl = BuildConfig.SUPABASE_URL
@@ -1231,16 +1292,18 @@ class RealtimeDebtSignalSubscription(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!active || this@RealtimeDebtSignalSubscription.webSocket !== webSocket) return
+                reconnectFailures = 0
                 handleRealtimeMessage(text)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 onStatus("Realtime terputus, mencoba sambung ulang.")
-                reconnectLater()
+                reconnectLater(webSocket)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (active) reconnectLater()
+                reconnectLater(webSocket)
             }
         })
     }
@@ -1267,9 +1330,9 @@ class RealtimeDebtSignalSubscription(
 
     private fun startHeartbeat(webSocket: WebSocket) {
         thread {
-            while (active) {
+            while (active && this.webSocket === webSocket) {
                 Thread.sleep(25_000)
-                if (!active) break
+                if (!active || this.webSocket !== webSocket) break
                 webSocket.send(
                     JSONObject()
                         .put("topic", "phoenix")
@@ -1282,11 +1345,13 @@ class RealtimeDebtSignalSubscription(
         }
     }
 
-    private fun reconnectLater() {
-        if (!active) return
+    @Synchronized
+    private fun reconnectLater(disconnected: WebSocket) {
+        if (!active || webSocket !== disconnected) return
         webSocket = null
+        val delay = reconnectDelayMs(reconnectFailures++)
         thread {
-            Thread.sleep(5_000)
+            Thread.sleep(delay)
             if (active) connect()
         }
     }

@@ -78,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,7 +120,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 
 private val DeepTeal = Color(0xFF00546D)
 private val BrightTeal = Color(0xFF13AFC4)
@@ -378,6 +379,7 @@ private fun SimontokApp(
     var backgroundSyncRunning by remember { mutableStateOf(false) }
     val sessionEpoch = remember { AtomicInteger(0) }
     val sessionLock = remember { Any() }
+    val refreshLock = remember { Any() }
     var screenState by remember {
         mutableStateOf<ScreenState>(
             AppMemoryCache.home
@@ -450,9 +452,18 @@ private fun SimontokApp(
         }
     }
 
-    fun freshSessionBlocking(): UserSession {
-        val epoch = sessionEpoch.get()
+    val epoch = sessionEpoch.get()
+    fun freshSessionBlocking(expectedToken: String): UserSession = synchronized(refreshLock) {
+        check(sessionEpoch.get() == epoch) { "Sesi sudah ditutup." }
         val current = session ?: throw IllegalStateException("Sesi login habis. Silakan login ulang.")
+        // Parallel 401s must not rotate the same refresh token several times.
+        val saved = sessionStore.read()
+        if (saved != null && saved.username == current.username && saved.accessToken != expectedToken) {
+            if (saved.accessToken != current.accessToken) runOnMainThread {
+                if (sessionEpoch.get() == epoch && session != null) session = saved
+            }
+            return@synchronized saved
+        }
         val refreshed = api.refreshSession(current)
         synchronized(sessionLock) {
             if (sessionEpoch.get() != epoch || session == null) {
@@ -465,12 +476,11 @@ private fun SimontokApp(
                 session = refreshed
             }
         }
-        return refreshed
+        refreshed
     }
 
     fun refreshDebtData(current: UserSession?, automatic: Boolean = false, notificationVersion: String? = null) {
-        if (automatic && backgroundSyncRunning) return
-        if (!automatic && syncState is SyncState.Running) return
+        if (sessionEpoch.get() != epoch || backgroundSyncRunning || syncState is SyncState.Running) return
         val previousVersion = AppMemoryCache.home?.dataVersion
         if (automatic) {
             backgroundSyncRunning = true
@@ -479,16 +489,17 @@ private fun SimontokApp(
         }
         thread {
             val result = runCatching {
-                val activeSession = runCatching { freshSessionBlocking() }
-                    .getOrElse { current ?: throw IllegalStateException("Sesi login habis. Silakan login ulang.") }
-                    val cache = refreshOnlineCache(
+                val activeSession = current ?: throw IllegalStateException("Sesi login habis. Silakan login ulang.")
+                val cache = withSessionRetry(activeSession.accessToken, { freshSessionBlocking(activeSession.accessToken) }) { token ->
+                    refreshOnlineCache(
                         api = api,
                         offlineDataStore = offlineDataStore,
-                        accessToken = activeSession.accessToken,
+                        accessToken = token,
                         username = activeSession.username,
                         requiredVersion = notificationVersion,
                         onOwnReady = { partial ->
                             runOnMainThread {
+                                if (sessionEpoch.get() != epoch) return@runOnMainThread
                                 AppMemoryCache.home = partial
                                 screenState = ScreenState.Home(username = partial.username, rows = partial.rows)
                                 if (!automatic) {
@@ -501,19 +512,25 @@ private fun SimontokApp(
                         },
                         onProgress = { message, progress ->
                             if (!automatic) {
-                                runOnMainThread { syncState = SyncState.Running(message, progress) }
+                                runOnMainThread {
+                                    if (sessionEpoch.get() == epoch) syncState = SyncState.Running(message, progress)
+                                }
                             }
                         }
                     )
+                }
+                withSessionRetry(cache.accessToken, { freshSessionBlocking(cache.accessToken) }) { token ->
                     api.acknowledgeMonitoringSync(
-                        accessToken = activeSession.accessToken,
+                        accessToken = token,
                         username = activeSession.username,
                         deviceId = deviceStore.deviceId(),
                         dataVersion = notificationVersion ?: cache.dataVersion
                     )
-                    cache
+                }
+                cache
             }
             runOnMainThread {
+                if (sessionEpoch.get() != epoch) return@runOnMainThread
                 if (automatic) backgroundSyncRunning = false
                 result.onSuccess { cache ->
                     val hasUpdate = cache.dataVersion != previousVersion
@@ -559,6 +576,7 @@ private fun SimontokApp(
         }
     }
 
+    val shownToken = session?.accessToken.orEmpty()
     when (val currentState = screenState) {
         ScreenState.Loading -> EnergyLoadingScreen(checkingVersion = false)
         is ScreenState.Login -> LoginScreen(
@@ -570,9 +588,11 @@ private fun SimontokApp(
             username = currentState.username,
             accessToken = session?.accessToken.orEmpty(),
             api = api,
-            freshSession = { freshSessionBlocking() },
+            freshSession = { freshSessionBlocking(shownToken) },
             onLogout = {
                 sessionEpoch.incrementAndGet()
+                backgroundSyncRunning = false
+                syncState = SyncState.Idle
                 synchronized(sessionLock) { sessionStore.clear() }
                 offlineDataStore.clear()
                 AppMemoryCache.home = null
@@ -595,14 +615,14 @@ private fun SimontokApp(
             titikMeterStore = titikMeterStore,
             printer = printer,
             requestBluetoothPermissions = requestBluetoothPermissions,
-            freshSession = { freshSessionBlocking() },
+            freshSession = { freshSessionBlocking(shownToken) },
             syncState = syncState,
-            dataVersion = AppMemoryCache.home?.dataVersion,
             dataNotice = dataNotice,
             onRefresh = {
                 refreshDebtData(session)
             },
             onUpdateAvailable = { latestVersion ->
+                if (sessionEpoch.get() != epoch) return@HomeScreen
                 if (latestVersion.isNotBlank()) {
                     dataNotice = DataUpdateNotice.UpdateAvailable(latestVersion)
                 }
@@ -610,6 +630,8 @@ private fun SimontokApp(
             },
             onLogout = {
                 sessionEpoch.incrementAndGet()
+                backgroundSyncRunning = false
+                syncState = SyncState.Idle
                 synchronized(sessionLock) { sessionStore.clear() }
                 offlineDataStore.clear()
                 AppMemoryCache.home = null
@@ -1053,7 +1075,6 @@ private fun HomeScreen(
     requestBluetoothPermissions: () -> Unit,
     freshSession: () -> UserSession,
     syncState: SyncState,
-    dataVersion: String?,
     dataNotice: DataUpdateNotice,
     onRefresh: () -> Unit,
     onUpdateAvailable: (String) -> Unit,
@@ -1132,7 +1153,7 @@ private fun HomeScreen(
     }
     var showUpgrade by remember { mutableStateOf(false) }
     var premiumStatusError by remember(username) { mutableStateOf<String?>(null) }
-    val premiumScope = rememberCoroutineScope()
+    var refreshingPremium by remember(username) { mutableStateOf(false) }
     var showAdminPremium by remember { mutableStateOf(false) }
     var adminPremiumRequests by remember { mutableStateOf<List<PremiumAdminRequest>>(emptyList()) }
     var adminPremiumBusyId by remember { mutableStateOf<String?>(null) }
@@ -1143,7 +1164,10 @@ private fun HomeScreen(
     )
     val customerListScope = rememberCoroutineScope()
     val deviceId = remember { deviceStore.deviceId() }
-    var lastNotifiedVersion by remember(accessToken) { mutableStateOf(dataVersion.orEmpty()) }
+    val currentSyncState by rememberUpdatedState(syncState)
+    val currentToken by rememberUpdatedState(accessToken)
+    val refreshActiveSession by rememberUpdatedState(freshSession)
+    val lifecycle = (context as ComponentActivity).lifecycle
 
     fun openReceiptPreview(row: CustomerDebt) {
         val requestId = receiptPreviewRequestId + 1
@@ -1194,19 +1218,24 @@ private fun HomeScreen(
 
     fun notifyIfNewUpdate(latestVersion: String?) {
         if (latestVersion.isNullOrBlank()) return
-        if (latestVersion == lastNotifiedVersion) return
-        lastNotifiedVersion = latestVersion
+        val cached = AppMemoryCache.home
+        val version = cached?.dataVersion.orEmpty()
+        if (cached?.fullSyncComplete == true && cached.username == username &&
+            (version == latestVersion || snapshotMatchesUpload(version, latestVersion))) return
         onUpdateAvailable(latestVersion)
     }
 
     suspend fun refreshPremiumStatus() {
-        if (accessToken.isBlank()) return
-        val result = withContext(Dispatchers.IO) {
-            runCatching { api.fetchPremiumStatus(accessToken, username, deviceId) }
-                .recoverCatching {
-                    val activeSession = freshSession()
-                    api.fetchPremiumStatus(activeSession.accessToken, username, deviceId)
+        if (currentToken.isBlank() || refreshingPremium) return
+        refreshingPremium = true
+        val result = try {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    withSessionRetry(currentToken, refreshActiveSession) { api.fetchPremiumStatus(it, username, deviceId) }
                 }
+            }
+        } finally {
+            refreshingPremium = false
         }
         result.onSuccess { status ->
             premiumStatusStore.save(username, status)
@@ -1216,41 +1245,40 @@ private fun HomeScreen(
     }
 
     suspend fun refreshDebtIfChanged() {
-        if (accessToken.isBlank() || syncState is SyncState.Running) return
+        if (currentToken.isBlank() || currentSyncState is SyncState.Running) return
         val latestVersion = withContext(Dispatchers.IO) {
-            runCatching { api.fetchLatestDebtUploadAt(accessToken, username) }
-                .recoverCatching {
-                    val activeSession = freshSession()
-                    api.fetchLatestDebtUploadAt(activeSession.accessToken, activeSession.username)
-                }
-                .getOrNull()
+            runCatching {
+                withSessionRetry(currentToken, refreshActiveSession) { api.fetchLatestDebtUploadAt(it, username) }
+            }.getOrNull()
         }
         notifyIfNewUpdate(latestVersion)
     }
 
-    DisposableEffect(context, username, accessToken) {
-        val lifecycle = (context as ComponentActivity).lifecycle
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) premiumScope.launch {
-                refreshPremiumStatus()
-                refreshDebtIfChanged()
+    LaunchedEffect(lifecycle, username, deviceId) {
+        val interval = 5 * 60_000L
+        var nextDeviceReport = 0L
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            launch {
+                while (true) {
+                    refreshPremiumStatus()
+                    delay(interval)
+                }
             }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(accessToken, username, deviceId) {
-        while (accessToken.isNotBlank()) {
-            withContext(Dispatchers.IO) {
-                runCatching { api.reportMonitoringDevice(accessToken, username, deviceId) }
-                    .recoverCatching {
-                        val activeSession = freshSession()
-                        api.reportMonitoringDevice(activeSession.accessToken, username, deviceId)
+            launch {
+                while (true) {
+                    refreshDebtIfChanged()
+                    delay(interval)
+                }
+            }
+            while (true) {
+                delay((nextDeviceReport - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                nextDeviceReport = android.os.SystemClock.elapsedRealtime() + interval
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        withSessionRetry(currentToken, refreshActiveSession) { api.reportMonitoringDevice(it, username, deviceId) }
                     }
+                }
             }
-            refreshPremiumStatus()
-            delay(5 * 60_000L)
         }
     }
 
@@ -1258,14 +1286,13 @@ private fun HomeScreen(
         if (showMoreMenu) refreshPremiumStatus()
     }
 
-    LaunchedEffect(accessToken, username) {
-        if (accessToken.isBlank()) return@LaunchedEffect
+    LaunchedEffect(username, deviceId) {
+        if (currentToken.isBlank()) return@LaunchedEffect
         (context as? MainActivity)?.requestNotificationPermission()
         FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
             thread {
                 runCatching {
-                    val activeSession = freshSession()
-                    api.registerPushToken(activeSession.accessToken, username, token, deviceId)
+                    withSessionRetry(currentToken, refreshActiveSession) { api.registerPushToken(it, username, token, deviceId) }
                 }
             }
         }
@@ -1274,8 +1301,8 @@ private fun HomeScreen(
     DisposableEffect(accessToken, username) {
         DebtPushMessageBus.listener = { message ->
             runOnMainThread {
-                printMessage = "${message.body}\n\nData sedang diperbarui otomatis."
-                onUpdateAvailable(message.uploadedAt)
+                printMessage = message.body
+                if (message.uploadedAt.isBlank()) onUpdateAvailable("") else notifyIfNewUpdate(message.uploadedAt)
             }
         }
         onDispose {
@@ -1283,13 +1310,13 @@ private fun HomeScreen(
         }
     }
 
-    DisposableEffect(accessToken, dataVersion) {
+    DisposableEffect(accessToken, username) {
         if (accessToken.isNotBlank()) {
             val subscription = api.subscribeDebtUpdateSignal(
                 accessToken = accessToken,
                 onUpdate = { latestVersion ->
                     runOnMainThread {
-                        if (syncState !is SyncState.Running) {
+                        if (currentSyncState !is SyncState.Running) {
                             notifyIfNewUpdate(latestVersion)
                         }
                     }
@@ -1301,20 +1328,6 @@ private fun HomeScreen(
             }
         } else {
             onDispose {}
-        }
-    }
-
-    LaunchedEffect(accessToken, dataVersion) {
-        refreshDebtIfChanged()
-    }
-
-    LaunchedEffect(accessToken) {
-        if (accessToken.isNotBlank()) {
-            while (true) {
-                delay(5 * 60_000L)
-                if (syncState is SyncState.Running) continue
-                refreshDebtIfChanged()
-            }
         }
     }
 
