@@ -33,13 +33,14 @@ class TitikMeterSendTest {
         val gate = CountDownLatch(1)
         try {
             val order = TitikMeterWorkOrder(
-                "wo", "test", "A", "Test", "WO-001", "123", "123", "Pelanggan uji", "Sabak", "assigned", "", ""
+                "wo", "test", "A", "Test", "WO-001", "123", "001234567890", "Pelanggan uji", "Sabak", "assigned", "", ""
             )
             val draft = TitikMeterCapture(
                 "capture", order.id, owner, "", photo.absolutePath, -1.2, 103.8, 6.5f,
                 "2026-12-13T05:42:00Z", "2026-12-13T05:42:00Z", 0, true, false, false, "", ""
             )
-            store.replaceWorkOrders(owner, listOf(order, order.copy(id = "empty", customerName = "WO kosong")))
+            val other = order.copy(id = "empty", workOrderNumber = "WO-002", idpel = "001234567891")
+            store.replaceWorkOrders(owner, listOf(order, other))
             store.saveCapture(owner, draft)
             val api = SupabaseApi()
             var initialRefresh = true
@@ -61,10 +62,11 @@ class TitikMeterSendTest {
                 compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
             }
             waitFor("Uji offline")
-            compose.onNodeWithText("WO kosong").performClick()
+            compose.onNodeWithText("IDPEL 001234567890").assertIsDisplayed()
+            compose.onNodeWithText("IDPEL 001234567891").assertIsDisplayed().performClick()
             compose.onNodeWithText("Kirim").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Kembali").performClick()
-            compose.onNodeWithText("Pelanggan uji").performClick()
+            compose.onNodeWithText("IDPEL 001234567890").performClick()
             compose.onNodeWithText("Kirim").assertIsDisplayed().assertIsEnabled().performClick()
             compose.onNodeWithText("Mengirim...").assertIsNotEnabled()
             gate.countDown()

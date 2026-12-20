@@ -525,6 +525,12 @@ private fun TitikMeterWorkOrderListCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
+                    "IDPEL ${order.idpel.ifBlank { "belum tersedia" }}",
+                    color = TitikMeterTeal,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
                     order.address.ifBlank { "Alamat belum tersedia" },
                     color = TitikMeterMuted,
                     fontSize = 12.sp,
