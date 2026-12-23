@@ -5,7 +5,7 @@ const CLOUD_STATE_ID = "main";
 const PUBLISH_BATCH_SIZE = 500;
 let storedCloudStamp = null;
 const DEBT_UPDATE_SIGNAL_ID = "debt-update-signal";
-const MOBILE_MENU_TABS = new Set(["sync-status", "premium", "receipt-history", "invoice"]);
+const MOBILE_MENU_TABS = new Set(["aktivasi-hp", "sync-status", "premium", "receipt-history", "invoice"]);
 const MOBILE_MENU_PASSWORD_DIGEST = "91d101db5c3b9baec42369bb66a8ae92c35a6e16f8a128e21c1b2e2821fac4c5";
 const AUTH_SESSION_LOADER_DURATION_MS = 4000;
 const authSessionLoaderStartedAt = Date.now();
@@ -375,6 +375,10 @@ const els = {
   tabPanels: [...document.querySelectorAll("[data-tab-panel]")],
 };
 
+const hpController = window.MonalisaHP?.create(() => state) ?? {
+  authorized: () => false, reset() {}, open() {},
+  syncRole() { const menu = document.getElementById("hpMenu"); if (menu) menu.hidden = true; },
+};
 const receiptHistoryController = window.SimontokReceiptHistory.create({ getState: () => state });
 const gpxController = window.MonalisaGpxUI?.create({
   getState: () => state, officers: LPB_PETUGAS, sortRows: sortRemainingRows,
@@ -722,6 +726,7 @@ function updateMaximizeButton(section, active) {
 }
 
 function switchTab(tabName) {
+  if (tabName === "aktivasi-hp" && !hpController.authorized()) return;
   if (tabName?.startsWith("gpx-") && !gpxController?.authorized()) return;
   if (tabName === "kogol") tabName = "upload";
   if (tabName === "laporan" && state.profile?.role === "admin") tabName = "kogol0-detail";
@@ -730,6 +735,7 @@ function switchTab(tabName) {
     openMobileMenuLock(tabName);
     return;
   }
+  if (state.activeTab === "aktivasi-hp" && tabName !== state.activeTab) hpController.reset();
   state.activeTab = tabName;
   els.tabButtons.forEach((button) => {
     const combinedMonitoringNav = button.hasAttribute("data-primary-nav")
@@ -773,6 +779,7 @@ function switchTab(tabName) {
     renderKogolDashboardControls();
     kogolDashboardController.setMonth(state.kogolDashboard.selectedMonth);
   }
+  if (tabName === "aktivasi-hp") hpController.open();
   if (tabName === "sync-status") {
     loadSyncStatus();
     loadAppRelease();
@@ -872,6 +879,7 @@ function updateMobileMenuLockUi() {
 }
 
 function resetMobileMenuLock() {
+  hpController.reset();
   state.mobileMenuUnlocked = false;
   state.mobileMenuPendingTab = "";
   els.mobileMenuGroup?.classList.remove("is-open");
@@ -917,6 +925,7 @@ function tabTitle(tabName) {
     online: "Online & Sinkron",
     invoice: "Cetak Invoice",
     "sync-status": "Status Sinkron Petugas",
+    "aktivasi-hp": "Aktivasi HP",
     premium: "Premium",
     "receipt-history": "Riwayat Cetak",
   };
@@ -2885,6 +2894,8 @@ function applyRoleView() {
   els.adminOnlyMenus.forEach((item) => {
     item.hidden = petugasMode;
   });
+  hpController.syncRole();
+  if (state.activeTab === "aktivasi-hp" && (!hpController.authorized() || !state.mobileMenuUnlocked)) switchTab("overview");
   const canUseGpx = gpxController?.authorized();
   if (els.gpxMenu) els.gpxMenu.hidden = !canUseGpx;
   if (!canUseGpx) {
