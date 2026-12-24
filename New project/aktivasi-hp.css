@@ -57,12 +57,13 @@
 #hpPanel .hp-row strong { font-size:17px; font-weight:700; color:var(--hp-ink); }
 #hpPanel .hp-row .hp-code { white-space:pre; font:600 15px/1.5 "SFMono-Regular",Consolas,monospace; }
 #hpPanel .hp-row b { color:var(--hp-blue); font-weight:600; }
-#hpPanel .hp-actions { justify-content:flex-end; gap:8px; }
+#hpPanel .hp-actions { justify-content:flex-end; gap:8px; max-width:210px; flex-wrap:wrap; }
+#hpPanel button.hp-extend { background:var(--hp-blue); color:#fff; border-color:var(--hp-blue); }
 #hpPanel button.hp-approve { background:var(--hp-blue); color:white; border-color:var(--hp-blue); }
 #hpPanel button.hp-approve:hover { background:var(--hp-ink); border-color:var(--hp-ink); }
 #hpPanel .hp-empty { padding:40px 0; }
 #hpPanel .hp-empty h3 { font-size:21px; letter-spacing:-.02em; }
-@container (max-width:790px) {
+@container (max-width:830px) {
   #hpPanel .hp-row { grid-template-columns:1fr 1fr; align-items:start; }
   #hpPanel .hp-actions { justify-content:flex-start; align-self:end; }
 }

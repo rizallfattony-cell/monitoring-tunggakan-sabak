@@ -73,7 +73,7 @@
         const empty = el("div", undefined, "hp-empty");
         empty.append(el("h3", label));
         if (!query && kind === "pending")
-          empty.append(el("p", "Di NEW MONALISA, buka INTAG lalu pilih Ajukan aktivasi."));
+          empty.append(el("p", "Petugas bisa memilih Ajukan aktivasi dari INTAG, Premium, atau Titik Meter."));
         rows.append(empty);
         return;
       }
@@ -90,13 +90,17 @@
         if (kind === "pending") {
           if (item.previous_id) time.append(el("b","Penggantian HP"));
           actions.append(button(item,"reject","Tolak"),button(item,"approve","Setujui"));
-        } else actions.append(button(item,"revoke","Cabut akses"));
+        } else {
+          time.append(el("b", item.all_services ? "Tiga layanan" : "Hanya INTAG"));
+          if (!item.all_services) actions.append(button(item,"extend","Aktifkan semua"));
+          actions.append(button(item,"revoke","Reset HP"));
+        }
         row.append(ident,proof,time,actions);
         rows.append(row);
       }
     }
     async function rpc(action, item) {
-      const { data, error } = await state().supabaseClient.rpc("nm_intag_v16_admin", {
+      const { data, error } = await state().supabaseClient.rpc("nm_hp_v18_admin", {
         p_action: action, p_id: item?.id || null, p_previous: item?.previous_id || null
       });
       if (error) throw error;
@@ -131,17 +135,28 @@
     }
     async function decide(item, action) {
       if (busy || !allowed() || !items.includes(item) || item.kind !== kind) return;
-      if (action === "revoke" && !window.confirm("Cabut akses INTAG untuk HP " + item.bilman + "?")) return;
+      if (action === "revoke" && !window.confirm("Reset HP " + item.bilman + " → " + item.monalisa + "? Akses perangkat ke layanan yang disetujui akan dicabut. Paket dan pembayaran tetap tersimpan.")) return;
+      if (action === "extend" && !window.confirm("Sudah cocok dengan kode di HP " + item.bilman + "? Aktifkan Premium dan Titik Meter untuk " + item.monalisa + " di HP ini.")) return;
       if (action === "approve" && item.previous_id &&
-        !window.confirm("Setujui HP baru untuk " + item.bilman + "? Akses INTAG di HP sebelumnya akan dicabut.")) return;
+        !window.confirm("Setujui HP baru untuk " + item.bilman + "? HP sebelumnya akan kehilangan akses INTAG, Premium, dan Titik Meter melalui Aktivasi HP.")) return;
       const ticket = ++version;
       controls(true);
       notice("Memproses " + item.bilman + "…");
       try {
-        const reply = await rpc(action,item);
+        let reply = await rpc(action,item);
         if (ticket !== version || !allowed()) return;
+        if (reply?.status === "transfer_required" && ["extend","approve"].includes(action)) {
+          if (!window.confirm("Premium " + item.monalisa + " masih terikat di instalasi lain. Pindahkan Premium ke HP ini sekaligus menyetujui ketiga layanan? Masa aktif dan pembayaran tetap sama.")) {
+            controls(false);
+            notice("Pemindahan dibatalkan. Akses sebelumnya tetap berlaku.");
+            return;
+          }
+          if (ticket !== version || !allowed()) return;
+          reply = await rpc(action + "_transfer",item);
+          if (ticket !== version || !allowed()) return;
+        }
         if (!["ok","stale"].includes(reply?.status)) throw new Error();
-        const words = {approve:"HP disetujui untuk ",reject:"Pengajuan ditolak untuk ",revoke:"Akses HP dicabut untuk "};
+        const words = {approve:"Tiga layanan disetujui untuk ",extend:"Tiga layanan diaktifkan untuk ",reject:"Pengajuan ditolak untuk ",revoke:"Akses HP dicabut untuk "};
         controls(false);
         await load(reply.status === "ok" ? words[action] + item.bilman + "." : "Status sudah berubah. Daftar diperbarui.");
       } catch (e) {
